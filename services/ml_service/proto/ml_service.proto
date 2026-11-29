@@ -29,4 +29,5 @@ message InferenceResponse {
   string tool = 4;
   string version = 5;
   string action = 6;
+  double threshold = 7;
 }

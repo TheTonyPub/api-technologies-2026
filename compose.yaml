@@ -65,6 +65,40 @@ services:
       retries: 5
       start_period: 20s
 
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: antifraud
+      POSTGRES_USER: antifraud
+      POSTGRES_PASSWORD: antifraud
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U antifraud -d antifraud"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  sync-service:
+    build:
+      context: .
+      dockerfile: services/sync_service/Dockerfile
+    ports:
+      - "8003:8000"
+    environment:
+      ABS_URL: https://api.external-services.dataprosvet.ru/abs
+      CLIENT_DATA_URL: https://api.external-services.dataprosvet.ru/client-data
+      DATABASE_URL: postgresql://antifraud:antifraud@postgres:5432/antifraud
+      REDIS_HOST: redis
+      TEAM_API_KEY: ${TEAM_API_KEY}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
   redis:
     image: redis:7-alpine
     ports:
@@ -81,11 +115,38 @@ services:
       dockerfile: services/decision_service/Dockerfile
     command: python -m services.decision_service.server
     environment:
-      - REDIS_HOST=redis
-      - REDIS_PORT=6379
-      - DECISION_GRPC_PORT=50052
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      DECISION_GRPC_PORT: 50052
     ports:
       - "50052:50052"
     depends_on:
       redis:
         condition: service_healthy
+  gateway:
+    build:
+      context: .
+      dockerfile: services/gateway/Dockerfile
+    env_file:
+      - .env
+    environment:
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      ML_GRPC_HOST: ml-grpc
+      ML_GRPC_PORT: 50051
+      DECISION_GRPC_HOST: decision-service
+      DECISION_GRPC_PORT: 50052
+      MODEL_THRESHOLD: ${MODEL_THRESHOLD:-0.4}
+    ports:
+      - "8002:8000"
+    depends_on:
+      redis:
+        condition: service_healthy
+      ml-grpc:
+        condition: service_healthy
+      decision-service:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  postgres-data:

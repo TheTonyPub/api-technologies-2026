@@ -1,3 +1,4 @@
+
 from concurrent import futures
 
 import grpc
@@ -50,6 +51,7 @@ class MLServiceServicer(ml_service_pb2_grpc.MLServiceServicer):
             tool="ML Service",
             version=self.model_meta["version"],
             action="scoring",
+            threshold=float(self.model_meta["threshold"]),
         )
 
 

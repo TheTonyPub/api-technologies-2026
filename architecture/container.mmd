@@ -1,37 +1,40 @@
 C4Container
-    title Контейнерная диаграмма антифрод-системы
+    title Контейнерная диаграмма антифрод-системы — ДЗ 4
 
-    Person(customer, "Клиент банка", "Инициирует транзакции")
-    Person(analysts, "Команда аналитиков", "Обучает ML-модели")
-
-    System_Ext(abs, "АБС", "Банковская система")
-    System_Ext(s3, "Хранилище моделей", "S3 / MinIO", "Хранит модели")
-    System_Ext(datalake, "Data Lake", "S3 + Iceberg", "Исторические данные")
-    System_Ext(sources, "Внешние источники", "Данные о клиентах")
+    Person(customer, "Клиент банка", "Инициирует операцию")
+    Person(analysts, "Команда аналитиков", "Передаёт готовую модель")
+    System_Ext(abs, "АБС банка", "Источник транзакций, клиентов и счетов")
+    System_Ext(client_data, "Бюро данных о клиентах", "Профили и справочные риски")
+    System_Ext(minio, "MinIO", "Хранилище antifraud-v1.dill")
 
     System_Boundary(antifraud, "Антифрод-система") {
-        Container(features, "Статистика клиента", "Python, REST/gRPC", "Приём событий и агрегаты")
-        Container(ml, "ML-сервис", "Python, gRPC", "Инференс модели")
-        Container(rules, "Решение", "Python, gRPC", "Вынесение вердикта 1/0")
-        Container(etl, "Загрузчик ETL", "Python, Airflow", "Забирает историю и пишет в Data Lake")
-        ContainerDb(redis, "Кэш", "Redis 7", "Предрасчёт агрегатов и загрузка в кэш")
+        Container(gateway, "Gateway / Статистика клиента", "Python, FastAPI, gRPC client", "Принимает операции, получает агрегаты из Redis, вызывает ML и Decision")
+        Container(sync, "Сервис синхронизации", "Python", "Загружает клиентов, счета, транзакции, профили и справочные риски")
+        Container(ml_rest, "ML Service REST", "Python, FastAPI", "POST /v1/inference/check и GET /v1/models")
+        Container(ml_grpc, "ML Service gRPC", "Python, gRPC", "Рассчитывает вероятность мошенничества")
+        Container(decision, "Decision Service", "Python, gRPC", "Сравнивает score с meta.threshold и формирует вердикт")
+        Container(stream, "Скрипт проверки потока", "Python", "Читает live-транзакции АБС, отправляет их в Gateway и сверяет метки")
+        ContainerDb(postgres, "PostgreSQL", "PostgreSQL", "Клиенты, счета и история транзакций")
+        ContainerDb(redis, "Redis", "Redis", "Агрегаты счетов и риски регионов и мерчантов")
     }
 
-    Rel(customer, abs, "Транзакция")
-    Rel(abs, features, "Отправляет событие транзакции", "REST")
-    Rel(abs, etl, "Передаёт историю", "batch")
+    Rel(customer, abs, "Инициирует операцию")
+    Rel(abs, gateway, "Передаёт операцию на проверку", "REST")
+    Rel(gateway, abs, "Возвращает вердикт", "REST")
 
-    Rel(analysts, s3, "Загружает обученные модели", "S3 API")
-    Rel(ml, s3, "Загрузка модели", "S3 API")
+    Rel(sync, abs, "Загружает клиентов, счета и операции", "REST")
+    Rel(sync, client_data, "Загружает профили и справочные риски", "REST")
+    Rel(sync, postgres, "Сохраняет клиентов, счета и историю", "SQL")
+    Rel(sync, redis, "Сохраняет риски и исходные данные агрегатов", "Redis protocol")
 
-    Rel(features, ml, "Признаки", "gRPC")
-    Rel(ml, rules, "Скор", "gRPC")
-    Rel(rules, features, "Вердикт", "gRPC")
-    Rel(features, abs, "Ответ с вердиктом", "REST")
+    Rel(gateway, redis, "Читает признаки и риски", "Redis protocol")
+    Rel(gateway, ml_grpc, "Передаёт признаки операции", "gRPC")
+    Rel(ml_grpc, decision, "Передаёт score", "gRPC")
+    Rel(decision, gateway, "Возвращает итоговый вердикт", "gRPC")
 
-    Rel(features, redis, "Запрашивает агрегаты клиента", "RESP")
-    Rel(etl, redis, "Загружает агрегаты в кэш", "RESP")
+    Rel(ml_rest, minio, "Получает модель при запуске", "S3 API")
+    Rel(ml_grpc, minio, "Получает модель при запуске", "S3 API")
+    Rel(analysts, minio, "Размещают готовую модель", "S3 API")
 
-    Rel(etl, datalake, "Запись истории", "S3 API")
-    Rel(datalake, etl, "Чтение истории", "S3 API")
-    Rel(etl, sources, "Забирает данные клиентов", "REST")
+    Rel(stream, abs, "Читает поток операций и эталонные метки", "REST")
+    Rel(stream, gateway, "Отправляет операции на проверку", "REST")
