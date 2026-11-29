@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Антифрод — кабинет аналитика</title>
+<style>
+:root{font-family:Segoe UI,Arial,sans-serif;color:#172033;background:#f3f5f9}*{box-sizing:border-box}body{margin:0}
+header{background:#15243b;color:white;padding:25px max(22px,calc((100% - 1100px)/2))}header small{color:#bdcbe0;text-transform:uppercase;letter-spacing:.1em}
+h1{font-size:27px;margin:8px 0}main{max-width:1100px;margin:25px auto;padding:0 18px;display:grid;grid-template-columns:1fr 1fr;gap:20px}
+section{background:white;border:1px solid #e1e6ef;border-radius:13px;padding:22px}h2{font-size:19px;margin:0 0 12px}
+.hint{font-size:13px;color:#667085;line-height:1.5}label{display:block;font-size:13px;font-weight:600;margin:11px 0 5px}
+input{width:100%;padding:10px;border:1px solid #ccd5e2;border-radius:7px;font:inherit}.fields{display:grid;grid-template-columns:1fr 1fr;gap:0 12px}
+button{margin-top:16px;padding:11px 16px;border:0;border-radius:8px;background:#2457a6;color:white;font-weight:600;cursor:pointer}
+button.secondary{background:#e8eef8;color:#214a82}pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f6f8fb;border-radius:8px;padding:12px;font-size:12px;min-height:55px}
+.model{padding:12px;border:1px solid #e5e9f0;border-radius:8px;margin:9px 0}.status{font-size:12px;color:#667085;margin-top:12px}
+@media(max-width:760px){main{grid-template-columns:1fr}}
+</style></head>
+<body><header><small>Anti-fraud platform</small><h1>Кабинет аналитика</h1><div class="hint">Проверка операции ML-моделью и список доступных моделей</div></header>
+<main><section><h2>Проверить операцию</h2><p class="hint">Введите шесть признаков транзакции. ML возвращает скор и классификацию; финальное решение принимает отдельный сервис Decision.</p>
+<form id="form"><label>ID транзакции</label><input id="transaction_id" value="tx_98765" required>
+<label>ID клиента</label><input id="client_id" value="client_5267" required>
+<div class="fields">
+<div><label>Сумма</label><input id="amount" type="number" min="0" step="any" value="100" required></div>
+<div><label>Средняя сумма за 30 дней</label><input id="avg_amount_30d" type="number" min="0" step="any" value="150" required></div>
+<div><label>Операций за 24 часа</label><input id="tx_count_24h" type="number" min="0" step="1" value="5" required></div>
+<div><label>Геориск (0–1)</label><input id="geo_risk" type="number" min="0" max="1" step="any" value="0.1" required></div>
+<div><label>Риск мерчанта (0–1)</label><input id="merchant_risk" type="number" min="0" max="1" step="any" value="0.2" required></div>
+<div><label>Час (0–23)</label><input id="hour" type="number" min="0" max="23" value="14" required></div></div>
+<button id="submit">Рассчитать скор</button></form><h3>Ответ сервиса</h3><pre id="result">Ожидание запроса.</pre><div class="status" id="status">POST /v1/inference/check</div></section>
+<section><h2>Доступные модели</h2><p class="hint">Список запрашивается из GET /v1/models.</p><button class="secondary" id="refresh" type="button">Обновить список</button><div id="models">Загрузка…</div><div class="status">GET /v1/models</div></section></main>
+<script>
+const el=id=>document.getElementById(id);
+async function api(path,options={}){const rid=crypto.randomUUID?crypto.randomUUID():String(Date.now());const r=await fetch('/api'+path,{...options,headers:{'Content-Type':'application/json','X-Request-Id':rid,...(options.headers||{})}});const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.detail||data.message||('HTTP '+r.status));return {data,rid:r.headers.get('X-Request-Id')||rid};}
+async function models(){el('models').textContent='Загрузка…';try{const {data}=await api('/v1/models');el('models').innerHTML='';(data.models||[]).forEach(m=>{const box=document.createElement('div');box.className='model';const name=document.createElement('strong');name.textContent=m.name;const info=document.createElement('div');info.className='hint';info.textContent='Версия: '+m.version+' · Статус: '+m.status;box.append(name,info);el('models').append(box);});if(!data.models?.length)el('models').textContent='Модели не найдены.';}catch(e){el('models').textContent='Ошибка: '+e.message;}}
+el('refresh').onclick=models;
+el('form').onsubmit=async e=>{e.preventDefault();el('submit').disabled=true;el('result').textContent='Выполняется запрос…';const n=id=>Number(el(id).value);
+const payload={transaction_id:el('transaction_id').value,client_id:el('client_id').value,features:{amount:n('amount'),avg_amount_30d:n('avg_amount_30d'),tx_count_24h:n('tx_count_24h'),geo_risk:n('geo_risk'),merchant_risk:n('merchant_risk'),hour:n('hour')}};
+try{const {data,rid}=await api('/v1/inference/check',{method:'POST',body:JSON.stringify(payload)});el('result').textContent=JSON.stringify(data,null,2);el('status').textContent='Успешно · X-Request-Id: '+rid;}catch(err){el('result').textContent=err.message;el('status').textContent='Ошибка запроса';}finally{el('submit').disabled=false;}};
+models();
+</script></body></html>
