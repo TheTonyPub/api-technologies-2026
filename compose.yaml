@@ -1,6 +1,6 @@
 services:
   minio:
-    image: cgr.dev/chainguard/minio:latest
+    image: pgsty/silo:RELEASE.2026-11-12T00-00-00Z
     command: server /data --console-address ":9001"
     env_file:
       - .env
@@ -129,16 +129,20 @@ services:
     build:
       context: .
       dockerfile: services/gateway/Dockerfile
+    command: uvicorn services.gateway.app.main:app --host 0.0.0.0 --port 8000
     env_file:
       - .env
     environment:
       REDIS_HOST: redis
-      REDIS_PORT: 6379
+      REDIS_PORT: "6379"
       ML_GRPC_HOST: ml-grpc
       ML_GRPC_PORT: 50051
+      ML_GRPC_ADDR: ml-grpc:50051
       DECISION_GRPC_HOST: decision-service
       DECISION_GRPC_PORT: 50052
+      DECISION_GRPC_ADDR: decision-service:50052
       MODEL_THRESHOLD: ${MODEL_THRESHOLD:-0.4}
+      UPDATER_URL: ""
     ports:
       - "8002:8000"
     depends_on:
@@ -148,6 +152,12 @@ services:
         condition: service_healthy
       decision-service:
         condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     restart: unless-stopped
 
 volumes:

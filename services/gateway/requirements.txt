@@ -1,6 +1,6 @@
-fastapi==0.116.1
-uvicorn[standard]==0.35.0
+fastapi
+uvicorn[standard]
+redis
 grpcio
-redis==6.2.0
-pydantic==2.14.1
-protobuf
+grpcio-tools
+httpx

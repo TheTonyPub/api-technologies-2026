@@ -4,10 +4,10 @@ info:
   description: Принимает события транзакций от АБС, запрашивает агрегаты из кэша и передает признаки в ML-сервис
   version: 1.0.0
 paths:
-  /v1/events:
+  /v1/transactions/evaluate:
     post:
       summary: принять событие транзакции от АБС
-      operationId: process_transaction_event_v1_events_post
+      operationId: evaluate_transaction_v1_transactions_evaluate_post
       requestBody:
         content:
           application/json:
@@ -15,12 +15,12 @@ paths:
               $ref: '#/components/schemas/TransactionRequest'
         required: true
       responses:
-        '202':
-          description: Событие транзакции успешно принято в обработку
+        '200':
+          description: Транзакция успешно оценена 
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/TransactionAcceptedResponse'
+                $ref: '#/components/schemas/TransactionVerdictResponse'
         '400':
           description: АБС прислала битые данные
           content:
@@ -34,7 +34,19 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
         '500':
-          description: Сеервер упал / ошибка бэка
+          description: Сервер упал / ошибка бэка
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '503':
+          description: ML-сервис или сервис «Решение» временно недоступен
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '504':
+          description: Превышено время ожидания ответа от ML-сервиса или сервиса «Решение»
           content:
             application/json:
               schema:
@@ -43,14 +55,20 @@ components:
   schemas:
     ErrorResponse:
       properties:
-        detail:
+        code:
           type: string
-          title: Detail
-          description: Подробное описание ошибки
-          example: Неверная сумма транзакции
+          title: Code
+          description: Машинный код 
+          example: BAD_REQUEST
+        message:
+          type: string 
+          title: Massage
+          description: сообщение о том, какая ошибка
+          example: Неверная сумма 
       type: object
       required:
-      - detail
+      - code 
+      - message 
       title: ErrorResponse
     TransactionRequest:
       properties:
@@ -59,11 +77,21 @@ components:
           title: Transaction Id
           description: ID транзакции из АБС
           example: tx-777
-        user_id:
+        client_id:
           type: string
-          title: User Id
-          description: ID пользователя
-          example: usr-999
+          title: Client Id 
+          description: номер клиента 
+          example: "1"
+        region:
+          type: string 
+          title: Region
+          description: Местоположение транзакции 
+          example: "Russia"
+        merchant_id:
+          type: string 
+          title: Merchant Id
+          description: ID торговой точки (мерчанта)
+          example: "merch-001"
         account_id:
           type: string
           title: Account Id
@@ -76,10 +104,10 @@ components:
           description: Сумма (должна быть > 0)
           example: 5000.0
         currency:
-          type: integer
+          type: string
           title: Currency
           description: Код валюты
-          example: 444
+          example: "444"
         timestamp:
           type: string
           title: Timestamp
@@ -88,34 +116,41 @@ components:
       type: object
       required:
       - transaction_id
-      - user_id
+      - client_id
       - account_id
       - amount
       - timestamp
       title: TransactionRequest
-    TransactionAcceptedResponse:
+    TransactionVerdictResponse:
       properties:
         transaction_id:
           type: string
           title: Transaction Id
           description: ID транзакции
           example: tx-777
-        status:
+        score:
+          type: number
+          title: score
+          minimum: 0
+          maximum: 1
+          description: от 0 до 1 от ML - модели(насколько операция похожа на мошенничество)
+          example: 0.95
+        verdict:
+          $ref: '#/components/schemas/VerdictEnum'
+          title: verdict 
+          description: Итоговое решение. 0 - Одобрено, 1 - фрод 
+        evaluated_at:
           type: string
-          title: Status
-          description: Статус приема события
-          example: ACCEPTED
-        accepted_at:
-          type: string
-          title: Accepted At
-          description: Время приема события в обработку
+          title: evaluated_at
+          description: Время вынесения вердикта  
           example: '2026-09-21T10:00:01Z'
       type: object
       required:
       - transaction_id
-      - status
-      - accepted_at
-      title: TransactionAcceptedResponse
+      - score
+      - verdict
+      - evaluated_at
+      title: TransactionVerdictResponse
     VerdictEnum:
       type: integer
       enum:
@@ -124,3 +159,22 @@ components:
       title: VerdictEnum
       description: 0 - Одобрено, 1 - Фрод
       example: 0
+
+
+  /health:
+      get:
+        summary: Проверить состояние Gateway 
+        description: Проверяет доступность сервиса Gateway
+        responses:
+          '200':
+            description: Состояние сервиса
+            content:
+              application/json:
+                schema:
+                  type: object
+                  required:
+                    - status
+                  properties:
+                    status:
+                      type: string
+                      example: "ok"
