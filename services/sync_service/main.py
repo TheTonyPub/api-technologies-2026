@@ -1,240 +1,122 @@
-import os
-import time
+"""Сервис синхронизации данных.
+
+При старте загружает всё нужное из АБС и бюро, потом по таймеру обновляет.
+Ещё в нём есть маленький HTTP-сервер: /health (жив ли) и /stats (сколько чего загружено).
+"""
+import json
 import logging
 import threading
-import uvicorn
-from fastapi import FastAPI
-from datetime import datetime, timedelta, timezone
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import requests
-import psycopg
 import redis
 
-logging.basicConfig(level=logging.INFO)
-log = logging.getLogger("sync")
+import config
+import db
+import loaders
+from http_client import ApiClient, ApiError
 
-ABS_URL = os.getenv("ABS_URL", "https://api.external-services.dataprosvet.ru/abs")
-DATA_URL = os.getenv("CLIENT_DATA_URL", "https://api.external-services.dataprosvet.ru/client-data")
-DATABASE_URL = os.getenv("DATABASE_URL", "postgresql://antifraud:antifraud@postgres:5432/antifraud")
-REDIS_HOST = os.getenv("REDIS_HOST", "redis")
-TEAM_API_KEY = os.getenv("TEAM_API_KEY", "")
-
-r = redis.Redis(host=REDIS_HOST, port=6379, decode_responses=True)
-
-def request(method, url, **kwargs):
-    headers = dict(kwargs.pop("headers", {}) or {})
-    if TEAM_API_KEY:
-        headers["X-API-Key"] = TEAM_API_KEY
-    kwargs["headers"] = headers
-    kwargs.setdefault("timeout", (5, 30))
-    for attempt in range(5):
-        try:
-            response = requests.request(method, url, **kwargs)
-            if response.status_code in (429, 503):
-                delay = response.headers.get("Retry-After")
-                time.sleep(float(delay) if delay and delay.isdigit() else 2 ** attempt)
-                continue
-            if response.status_code in (401, 404):
-                log.warning("External API returned %s for %s", response.status_code, url)
-                return None
-            response.raise_for_status()
-            return response.json()
-        except requests.RequestException:
-            if attempt == 4:
-                raise
-            time.sleep(2 ** attempt)
-
-def pages(path, params=None, base=ABS_URL):
-    cursor = None
-    while True:
-        query = dict(params or {})
-        query["limit"] = 100
-        if cursor:
-            query["cursor"] = cursor
-        data = request("GET", f"{base}{path}", params=query)
-        if not data:
-            break
-        yield from data.get("items", [])
-        cursor = data.get("nextCursor")
-        if not cursor:
-            break
-
-def init_db():
-    with psycopg.connect(DATABASE_URL) as conn:
-        conn.execute("""
-        CREATE TABLE IF NOT EXISTS clients (
-            client_id TEXT PRIMARY KEY, data JSONB NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS accounts (
-            account_id TEXT PRIMARY KEY, client_id TEXT NOT NULL, data JSONB NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS transactions (
-            transaction_id TEXT PRIMARY KEY, account_id TEXT NOT NULL,
-            client_id TEXT NOT NULL, amount DOUBLE PRECISION NOT NULL,
-            currency TEXT NOT NULL, timestamp TIMESTAMPTZ NOT NULL,
-            merchant_id TEXT, region_code TEXT NOT NULL, data JSONB NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS idx_tx_account_time
-        ON transactions(account_id, timestamp);
-        """)
-
-def sync_clients():
-    count = 0
-    with psycopg.connect(DATABASE_URL) as conn:
-        for client in pages("/v1/clients", {"type": "individual"}):
-            conn.execute(
-                """INSERT INTO clients(client_id,data) VALUES(%s,%s)
-                ON CONFLICT(client_id) DO UPDATE SET data=EXCLUDED.data""",
-                (client["client_id"], psycopg.types.json.Jsonb(client))
-            )
-            for account_id in client.get("accounts", []):
-                account = request("GET", f"{ABS_URL}/v1/accounts/{account_id}")
-                if account:
-                    conn.execute(
-                        """INSERT INTO accounts(account_id,client_id,data)
-                        VALUES(%s,%s,%s) ON CONFLICT(account_id)
-                        DO UPDATE SET client_id=EXCLUDED.client_id,data=EXCLUDED.data""",
-                        (account["account_id"], account["client_id"],
-                         psycopg.types.json.Jsonb(account))
-                    )
-            count += 1
-    log.info("Clients synchronized: %s", count)
-
-def sync_transactions():
-    start = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
-    end = datetime.now(timezone.utc).isoformat()
-    count = 0
-    with psycopg.connect(DATABASE_URL) as conn:
-        for tx in pages("/v1/transactions", {"from": start, "to": end}):
-            conn.execute(
-                """INSERT INTO transactions
-                (transaction_id,account_id,client_id,amount,currency,timestamp,
-                 merchant_id,region_code,data)
-                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)
-                ON CONFLICT(transaction_id) DO NOTHING""",
-                (tx["transaction_id"], tx["account_id"], tx["client_id"],
-                 tx["amount"], tx["currency"], tx["timestamp"],
-                 tx.get("merchant_id"), tx["region_code"],
-                 psycopg.types.json.Jsonb(tx))
-            )
-            count += 1
-    log.info("Transactions processed: %s", count)
-
-def sync_persons_and_risks():
-    with psycopg.connect(DATABASE_URL) as conn:
-        ids = [row[0] for row in conn.execute("SELECT client_id FROM clients")]
-    for i in range(0, len(ids), 100):
-        batch = ids[i:i+100]
-        data = request("POST", f"{DATA_URL}/v1/persons:batch",
-                       json={"client_ids": batch})
-        if data:
-            for person in data.get("items", []):
-                r.set(f"person:{person['client_id']}", str(person))
-        time.sleep(0.05)
-
-    regions = request("GET", f"{DATA_URL}/v1/regions")
-    if regions:
-        for item in regions:
-            r.set(f"region_risk:{item['region_code']}", item["risk_score"])
-
-    for merchant in pages("/v1/merchants/risk", base=DATA_URL):
-        r.set(f"merchant_risk:{merchant['merchant_id']}", merchant["risk_score"])
-
-def build_aggregates():
-    with psycopg.connect(DATABASE_URL) as conn:
-        rows = conn.execute("""
-            SELECT account_id,
-                   AVG(amount) AS avg_amount,
-                   COUNT(*) AS count_30d,
-                   COUNT(*) FILTER (
-                       WHERE timestamp >= NOW() - INTERVAL '24 hours'
-                   ) AS tx_count
-            FROM transactions
-            WHERE timestamp >= NOW() - INTERVAL '30 days'
-            GROUP BY account_id
-        """).fetchall()
-
-    pipe = r.pipeline()
-
-    for account_id, avg_amount, count_30d, tx_count in rows:
-        pipe.hset(f"account:{account_id}", mapping={
-            "avg_amount_30d": float(avg_amount),
-            "count_30d": int(count_30d),
-            "tx_count_24h": int(tx_count)
-        })
-
-    pipe.execute()
-    log.info("Account aggregates built: %s", len(rows))
-
-app = FastAPI(title="Sync Service", version="1.0.0")
+log = logging.getLogger("main")
 
 
-@app.get("/health")
-def health():
+def run_job(name, func):
+    """Запускает одну загрузку. Любая ошибка только пишется в лог, сервис не падает."""
+    started = time.time()
+    conn = None
     try:
-        with psycopg.connect(DATABASE_URL) as conn:
-            conn.execute("SELECT 1")
-
-        r.ping()
-
-        return {
-            "status": "healthy",
-            "postgres": "connected",
-            "redis": "connected"
-        }
+        conn = db.connect()  # на каждую загрузку своё подключение: если Postgres перезапустили, это не страшно
+        func(conn)
+        log.info("[%s] готово за %.1f с", name, time.time() - started)
+        return True
+    except ApiError as e:
+        if e.status == 401:
+            log.error("[%s] 401: проверьте API_KEY в .env", name)
+        else:
+            log.error("[%s] ошибка внешнего API: %s", name, e)
     except Exception:
-        log.exception("Health check failed")
-        return {
-            "status": "unhealthy",
-            "postgres": "unknown",
-            "redis": "unknown"
-        }
+        log.exception("[%s] ошибка", name)
+    finally:
+        if conn is not None:
+            conn.close()
+    return False
 
 
-@app.get("/stats")
-def stats():
-    with psycopg.connect(DATABASE_URL) as conn:
-        clients = conn.execute("SELECT COUNT(*) FROM clients").fetchone()[0]
-        accounts = conn.execute("SELECT COUNT(*) FROM accounts").fetchone()[0]
-        transactions = conn.execute("SELECT COUNT(*) FROM transactions").fetchone()[0]
+def make_http_handler(redis_client):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/health":
+                self.send_json(200, {"status": "ok"})
+            elif self.path == "/stats":
+                try:
+                    self.send_json(200, collect_stats(redis_client))
+                except Exception as e:
+                    self.send_json(500, {"error": str(e)})
+            else:
+                self.send_json(404, {"error": "not found"})
 
-    aggregates = sum(1 for _ in r.scan_iter(match="account:*"))
+        def send_json(self, status, body):
+            data = json.dumps(body, ensure_ascii=False).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
 
-    return {
-        "clients": clients,
-        "accounts": accounts,
-        "transactions": transactions,
-        "account_aggregates": aggregates
-    }
+        def log_message(self, *args):
+            pass  # не пишем каждый запрос в лог
+
+    return Handler
 
 
-def start_http_server():
-    uvicorn.run(app, host="0.0.0.0", port=8000, log_level="warning")
+def collect_stats(redis_client):
+    conn = db.connect()
+    try:
+        stats = db.get_counts(conn)
+        initial = db.get_state(conn, "initial_tx_count")
+        stats["initial_tx_count"] = int(initial) if initial else None  # сколько операций было после первой загрузки
+        stats["tx_loaded_until"] = db.get_state(conn, "tx_loaded_until")
+    finally:
+        conn.close()
+    stats["redis_regions"] = redis_client.hlen(loaders.REDIS_REGION_KEY)
+    stats["redis_merchants"] = redis_client.hlen(loaders.REDIS_MERCHANT_KEY)
+    return stats
+
 
 def main():
-    server_thread = threading.Thread(target=start_http_server, daemon=True)
-    server_thread.start()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    if not config.API_KEY:
+        log.warning("API_KEY пустой, внешние API ответят 401")
+    if config.MOCK_SCENARIO:
+        log.info("включён сценарий сбоев моков: %s", config.MOCK_SCENARIO)
+
+    conn = db.connect()
+    db.init_schema(conn)
+    conn.close()
+
+    redis_client = redis.Redis(host=config.REDIS_HOST, port=config.REDIS_PORT, decode_responses=True)
+    abs_api = ApiClient("abs")
+    bureau_api = ApiClient("client-data")
+
+    server = ThreadingHTTPServer(("0.0.0.0", config.HTTP_PORT), make_http_handler(redis_client))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    # (название, что вызвать, как часто обновлять в секундах). Порядок важен: сначала клиенты.
+    jobs = [
+        ("clients", lambda conn: loaders.load_clients_and_accounts(abs_api, conn), config.CLIENTS_EVERY),
+        ("transactions", lambda conn: loaders.load_transactions(abs_api, conn), config.TX_EVERY),
+        ("profiles", lambda conn: loaders.load_profiles(bureau_api, conn), config.PROFILES_EVERY),
+        ("risks", lambda conn: loaders.load_risks(bureau_api, redis_client), config.RISKS_EVERY),
+    ]
+    next_run = {name: 0 for name, _, _ in jobs}  # 0 значит "запустить сразу при старте"
 
     while True:
-        try:
-            init_db()
-            sync_clients()
-            sync_transactions()
-            sync_persons_and_risks()
-            build_aggregates()
-            log.info("Initial synchronization completed")
-            break
-        except Exception:
-            log.exception("Synchronization failed; retrying in 15 seconds")
-            time.sleep(15)
+        for name, func, every in jobs:
+            if time.time() >= next_run[name]:
+                ok = run_job(name, func)
+                # если загрузка упала, пробуем снова через минуту, а не через час
+                next_run[name] = time.time() + (every if ok else config.RETRY_FAILED_AFTER)
+        time.sleep(5)
 
-    while True:
-        try:
-            sync_transactions()
-            build_aggregates()
-        except Exception:
-            log.exception("Periodic transaction refresh failed")
-        time.sleep(300)
 
 if __name__ == "__main__":
     main()

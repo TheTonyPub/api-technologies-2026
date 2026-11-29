@@ -81,17 +81,19 @@ services:
       retries: 10
 
   sync-service:
-    build:
-      context: .
-      dockerfile: services/sync_service/Dockerfile
+    build: ./services/sync_service
     ports:
       - "8003:8000"
     environment:
-      ABS_URL: https://api.external-services.dataprosvet.ru/abs
-      CLIENT_DATA_URL: https://api.external-services.dataprosvet.ru/client-data
-      DATABASE_URL: postgresql://antifraud:antifraud@postgres:5432/antifraud
+      EXTERNAL_BASE_URL: https://api.external-services.dataprosvet.ru
+      API_KEY: ${TEAM_API_KEY}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: antifraud
+      POSTGRES_USER: antifraud
+      POSTGRES_PASSWORD: antifraud
       REDIS_HOST: redis
-      TEAM_API_KEY: ${TEAM_API_KEY}
+      REDIS_PORT: "6379"
     depends_on:
       postgres:
         condition: service_healthy
