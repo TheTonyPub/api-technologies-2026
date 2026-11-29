@@ -1,4 +1,6 @@
 import logging
+import re
+from uuid import uuid4
 import pandas as pd
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
@@ -9,6 +11,15 @@ logger=logging.getLogger("ml_service")
 MODEL_LOADED=Gauge("antifraud_ml_model_loaded","Whether ML model is loaded")
 app=FastAPI(title="Anti-Fraud ML Service",version="1.0.0")
 model=None; model_meta=None
+
+@app.middleware("http")
+async def request_logging(request, call_next):
+ supplied=request.headers.get("X-Request-Id","")
+ rid=supplied if re.fullmatch(r"[A-Za-z0-9._:-]{1,128}",supplied) else str(uuid4())
+ response=await call_next(request)
+ response.headers["X-Request-Id"]=rid
+ logger.info("request_id=%s method=%s path=%s status=%s",rid,request.method,request.url.path,response.status_code)
+ return response
 FEATURES=["amount","avg_amount_30d","tx_count_24h","geo_risk","merchant_risk","hour"]
 class InferenceFeatures(BaseModel):
  amount:float=Field(ge=0); avg_amount_30d:float=Field(ge=0); tx_count_24h:int=Field(ge=0)
