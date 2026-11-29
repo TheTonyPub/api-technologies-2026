@@ -58,7 +58,7 @@ services:
     ports: ["8003:8000"]
     environment:
       EXTERNAL_BASE_URL: https://api.external-services.dataprosvet.ru
-      API_KEY: ${TEAM_API_KEY}
+      API_KEY: ${API_KEY}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       POSTGRES_DB: antifraud
