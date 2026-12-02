@@ -41,9 +41,11 @@
 - `metrics/current` иногда отвечает 503 `NO_DATA` (около 0,5% минут без данных) — это нормальная ситуация для агента.
   Два сервера (`srv-013`, `srv-034`) offline: 503 `SERVER_OFFLINE`.
 - История — до 366 дней назад, не больше 10 000 точек на запрос (`step=1m|5m|1h|1d`, `agg=mean|max`).
-  Нужна для первичной заливки Data Store и прогнозов на 1 / 6 / 12 месяцев.
-- У шести серверов в декабре 2026 нагрузка перейдёт 80%: диск у `srv-004`, `srv-018`, `srv-030`, пик CPU у
-  `srv-009`, `srv-023`, `srv-037`. На них должен сработать Alert Worker.
+  Нужна для первичной заливки Data Store (с `step=1h` год помещается в один запрос) и признаков прогноза.
+- В ДЗ 4 прогнозируются только CPU и RAM на горизонтах 1d и 1m. Пик CPU переходит 80% в декабре 2026
+  у `srv-009`, `srv-023`, `srv-037` (05.12, 15.12, 28.12), прогноз на 1m видит это заранее: на них должен сработать
+  Alert Worker. Диск у `srv-004`, `srv-018`, `srv-030`
+  тоже растёт к 80% (с 28.11, 10.12 и 22.12), но в ДЗ 4 диск не прогнозируется.
 - Уведомления никуда не уходят: всё отправленное видно в `GET /notify/inbox` и на странице
   `/notify/inbox/view?key=<ключ>`. Push на токен `invalid-...` вернёт 404 `UNREGISTERED`.
 
@@ -94,7 +96,7 @@ scikit-learn и метаданных `meta` (признаки с описани�
 |---|---|---|---|
 | `antifraud-v1.dill` | Антифрод | `model` (HistGradientBoostingClassifier), `meta.threshold` | `model.predict_proba(df)[:, 1]`, вердикт 1 если `>= threshold` |
 | `company-scoring-v1.dill` | СПАРК | `model` (Pipeline: OneHot + LogisticRegression) | `model.predict_proba(df)[:, 1]` |
-| `capacity-forecast-v1.dill` | Прогноз мощности | `models[горизонт][mean\|peak]` (Ridge), горизонты `1d`, `1m`, `6m`, `1y` | `models["1m"]["peak"].predict(df)[0]` |
+| `capacity-forecast-v1.dill` | Прогноз мощности | `models[горизонт][mean\|peak]` (Ridge). В модели есть горизонты `1d`, `1m`, `6m`, `1y`, в ДЗ 4 используются только `1d` и `1m` | `models["1m"]["peak"].predict(df)[0]` |
 
 ```python
 import dill, pandas as pd
@@ -117,7 +119,7 @@ verdict = int(score >= meta["threshold"])
 той же формулой и теми же моделями. Это эталон для сценария проверки на защите (и для будущего CI):
 
 ```sh
-python -m tools.expected capacity --date 2026-11-19                 # какие серверы должны получить алерты
+python -m tools.expected capacity --date 2026-11-19                 # алерты по cpu и ram на 1d и 1m
 python -m tools.expected antifraud --from 2026-11-19T09:00:00Z      # precision/recall за час потока live
 python -m tools.expected spark --at 2026-11-19T09:00:00Z --since 2026-11-12T00:00:00Z  # компании, клиенты, изменения
 ```
