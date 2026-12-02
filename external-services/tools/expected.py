@@ -57,22 +57,23 @@ def capacity(args) -> dict:
     art = load(args.models, "capacity-forecast-v1")
     feats = art["meta"]["features"]
     day = (date.fromisoformat(args.date) - date(1970, 1, 1)).days
-    alerts, offline = [], []
+    alerts, offline, insufficient = [], [], []
     for s in mx.servers():
         if mx.status(s, day * 1440) == "offline":
             offline.append(s.server_id)
         means = daily_means(s, day - 30, 30)
-        for metric in ("cpu", "ram", "disk"):
+        for metric in args.metrics:
             lags = means[metric]
-            if np.isnan(lags).any():
+            if np.isnan(lags).any():  # нет хотя бы одних суток из 30 -> insufficient_data
+                insufficient.append({"serverId": s.server_id, "metric": metric})
                 continue
             row = pd.DataFrame([[metric, *lags]], columns=feats)
             for h in args.horizons:
                 peak = float(art["models"][h]["peak"].predict(row)[0])
                 if peak >= args.threshold:
                     alerts.append({"serverId": s.server_id, "metric": metric, "horizon": h, "peak": round(peak, 1)})
-    return {"date": args.date, "threshold": args.threshold, "horizons": args.horizons,
-            "servers_total": len(mx.servers()), "offline": offline,
+    return {"date": args.date, "threshold": args.threshold, "horizons": args.horizons, "metrics": args.metrics,
+            "servers_total": len(mx.servers()), "offline": offline, "insufficient_data": insufficient,
             "alert_servers": sorted({a["serverId"] for a in alerts}), "alerts": alerts}
 
 
@@ -147,7 +148,9 @@ def main():
     c = sub.add_parser("capacity")
     c.add_argument("--date", default=date.today().isoformat(), help="день расчёта прогноза (UTC)")
     c.add_argument("--threshold", type=float, default=80.0)
-    c.add_argument("--horizons", nargs="+", default=["1d", "1m"])
+    c.add_argument("--horizons", nargs="+", default=["1d", "1m"], choices=["1d", "1m", "6m", "1y"])
+    c.add_argument("--metrics", nargs="+", default=["cpu", "ram"], choices=["cpu", "ram", "disk"],
+                   help="метрики прогноза; в ДЗ 4 только cpu и ram")
     a = sub.add_parser("antifraud")
     a.add_argument("--from", dest="start", required=True, help="начало прогона потока live, UTC")
     a.add_argument("--minutes", type=int, default=60)
