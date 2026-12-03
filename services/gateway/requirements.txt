@@ -1,0 +1,7 @@
+fastapi
+uvicorn[standard]
+redis
+grpcio
+grpcio-tools
+httpx
+prometheus-client

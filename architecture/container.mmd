@@ -1,0 +1,40 @@
+C4Container
+    title Контейнерная диаграмма антифрод-системы — ДЗ 4
+
+    Person(customer, "Клиент банка", "Инициирует операцию")
+    Person(analysts, "Команда аналитиков", "Передаёт готовую модель")
+    System_Ext(abs, "АБС банка", "Источник транзакций, клиентов и счетов")
+    System_Ext(client_data, "Бюро данных о клиентах", "Профили и справочные риски")
+    System_Ext(minio, "MinIO", "Хранилище antifraud-v1.dill")
+
+    System_Boundary(antifraud, "Антифрод-система") {
+        Container(gateway, "Gateway / Статистика клиента", "Python, FastAPI, gRPC client", "Принимает операции, получает агрегаты из Redis, вызывает ML и Decision")
+        Container(sync, "Сервис синхронизации", "Python", "Загружает клиентов, счета, транзакции, профили и справочные риски")
+        Container(ml_rest, "ML Service REST", "Python, FastAPI", "POST /v1/inference/check и GET /v1/models")
+        Container(ml_grpc, "ML Service gRPC", "Python, gRPC", "Рассчитывает вероятность мошенничества")
+        Container(decision, "Decision Service", "Python, gRPC", "Сравнивает score с meta.threshold и формирует вердикт")
+        Container(stream, "Скрипт проверки потока", "Python", "Читает live-транзакции АБС, отправляет их в Gateway и сверяет метки")
+        ContainerDb(postgres, "PostgreSQL", "PostgreSQL", "Клиенты, счета и история транзакций")
+        ContainerDb(redis, "Redis", "Redis", "Агрегаты счетов и риски регионов и мерчантов")
+    }
+
+    Rel(customer, abs, "Инициирует операцию")
+    Rel(abs, gateway, "Передаёт операцию на проверку", "REST")
+    Rel(gateway, abs, "Возвращает вердикт", "REST")
+
+    Rel(sync, abs, "Загружает клиентов, счета и операции", "REST")
+    Rel(sync, client_data, "Загружает профили и справочные риски", "REST")
+    Rel(sync, postgres, "Сохраняет клиентов, счета и историю", "SQL")
+    Rel(sync, redis, "Сохраняет риски и исходные данные агрегатов", "Redis protocol")
+
+    Rel(gateway, redis, "Читает признаки и риски", "Redis protocol")
+    Rel(gateway, ml_grpc, "Передаёт признаки операции", "gRPC")
+    Rel(ml_grpc, decision, "Передаёт score", "gRPC")
+    Rel(decision, gateway, "Возвращает итоговый вердикт", "gRPC")
+
+    Rel(ml_rest, minio, "Получает модель при запуске", "S3 API")
+    Rel(ml_grpc, minio, "Получает модель при запуске", "S3 API")
+    Rel(analysts, minio, "Размещают готовую модель", "S3 API")
+
+    Rel(stream, abs, "Читает поток операций и эталонные метки", "REST")
+    Rel(stream, gateway, "Отправляет операции на проверку", "REST")
