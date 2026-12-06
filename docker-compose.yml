@@ -2,7 +2,7 @@ include:
   - compose.kafka.yml
 
 x-app: &app
-  env_file: .env
+  env_file: ${APP_ENV_FILE:-.env}
   restart: unless-stopped
 
 x-health: &health
@@ -21,7 +21,7 @@ services:
       - pgdata:/var/lib/postgresql/data
       # применяется только на ПУСТОМ томе; после правок схемы: make reset
       - ./db/migrations:/docker-entrypoint-initdb.d:ro
-    ports: ["${POSTGRES_PORT:-5432}:5432"]
+    ports: ["127.0.0.1:${POSTGRES_PORT:-5432}:5432"]
     mem_limit: 512m
     restart: unless-stopped
     healthcheck:
@@ -34,7 +34,7 @@ services:
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes"]
     volumes: [redisdata:/data]
-    ports: ["${REDIS_PORT:-6379}:6379"]
+    ports: ["127.0.0.1:${REDIS_PORT:-6379}:6379"]
     mem_limit: 128m
     restart: unless-stopped
     healthcheck:
@@ -49,7 +49,7 @@ services:
       MOCK_SCENARIO: ${MOCK_SCENARIO:-}
       LOADER_DRY_RUN: ${LOADER_DRY_RUN:-false}
     build: { context: ., dockerfile: services/loader/Dockerfile }
-    ports: ["127.0.0.1:8003:8003"]
+    ports: ["127.0.0.1:${LOADER_HOST_PORT:-8003}:8003"]
     depends_on:
       postgres: { condition: service_healthy }
     healthcheck:
@@ -61,7 +61,7 @@ services:
     environment:
       MOCK_SCENARIO: ${MOCK_SCENARIO:-}
     build: { context: ., dockerfile: services/enrichment/Dockerfile }
-    ports: ["8001:8001"]
+    ports: ["127.0.0.1:${ENRICHMENT_HOST_PORT:-8001}:8001"]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -74,7 +74,7 @@ services:
     build: { context: ., dockerfile: services/ml-model/Dockerfile }
     volumes:
       - ./models:/models        # сюда скачивается .dill (MODEL_URL); можно положить вручную
-    ports: ["50051:50051"]
+    ports: ["127.0.0.1:${MODEL_HOST_PORT:-50051}:50051"]
     healthcheck:
       <<: *health
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('localhost',50051),2)"]
@@ -84,7 +84,7 @@ services:
   scoring:
     <<: *app
     build: { context: ., dockerfile: services/scoring/Dockerfile }
-    ports: ["8002:8002"]
+    ports: ["127.0.0.1:${SCORING_HOST_PORT:-8002}:8002"]
     depends_on:
       postgres: { condition: service_healthy }
       ml-model: { condition: service_healthy }
@@ -95,7 +95,7 @@ services:
   client-info:
     <<: *app
     build: { context: ., dockerfile: services/client-info/Dockerfile }
-    ports: ["8004:8004"]
+    ports: ["127.0.0.1:${CLIENT_INFO_HOST_PORT:-8004}:8004"]
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy }
@@ -106,7 +106,7 @@ services:
   group-companies:
     <<: *app
     build: { context: ., dockerfile: services/group-companies/Dockerfile }
-    ports: ["8005:8005"]
+    ports: ["127.0.0.1:${GROUP_COMPANIES_HOST_PORT:-8005}:8005"]
     depends_on:
       postgres: { condition: service_healthy }
     healthcheck:
@@ -116,7 +116,7 @@ services:
   gateway:
     <<: *app
     build: { context: ., dockerfile: services/gateway/Dockerfile }
-    ports: ["8000:8000"]
+    ports: ["${GATEWAY_HOST_BIND:-0.0.0.0}:${GATEWAY_HOST_PORT:-8000}:8000"]
     depends_on:
       client-info: { condition: service_healthy }
       group-companies: { condition: service_healthy }
