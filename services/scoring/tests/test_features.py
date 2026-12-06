@@ -33,6 +33,12 @@ class FeaturesTests(unittest.TestCase):
         num, _ = build_features({**C, "reg_date": None}, None, date(2026, 11, 7))
         self.assertEqual(num["companyAgeMonths"], 0.0)
 
+    def test_missing_okved_maps_to_string_category(self):
+        for value in (None, "", "  "):
+            with self.subTest(value=value):
+                _, categorical = build_features({**C, "okved": value}, None)
+                self.assertEqual(categorical["mainActivityCode"], "UNKNOWN")
+
 
 if __name__ == "__main__":
     unittest.main()

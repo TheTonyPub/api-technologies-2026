@@ -32,7 +32,7 @@ def build_features(company: dict, members: list[dict] | None, as_of: date | None
         "groupBankClientsCount": float(bank_others),
     }
     categorical = {
-        "mainActivityCode": company["okved"],
+        "mainActivityCode": (company.get("okved") or "").strip() or "UNKNOWN",
         "status": company["status"],
     }
     return numeric, categorical

@@ -68,7 +68,7 @@ def features_from_db(conn, inn: str) -> dict:
     as_of = data_as_of.astimezone(timezone.utc).date() if AS_OF == "data_as_of" else datetime.now(timezone.utc).date()
     return {
         "companyAgeMonths": float(months_between(reg_date, as_of)) if reg_date else 0.0,
-        "mainActivityCode": okved,
+        "mainActivityCode": (okved or "").strip() or "UNKNOWN",
         "status": status,
         "groupSize": float(group_size),            # нет группы, значит group_id NULL и count даёт 0
         "groupBankClientsCount": float(bank_others),

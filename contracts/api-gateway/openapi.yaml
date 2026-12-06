@@ -239,11 +239,11 @@ components:
       required: [code, name]
       properties:
         code:
-          type: string
+          type: [string, 'null']
           pattern: '^[0-9]{2}(\.[0-9]{1,2}){0,2}$'
           example: '64.19'
         name:
-          type: string
+          type: [string, 'null']
           example: Денежное посредничество прочее
     CompanyInfo:
       type: object
