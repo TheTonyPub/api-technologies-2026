@@ -26,7 +26,20 @@ GW=${GW:-http://localhost:8000}
 LOADER=${LOADER:-http://localhost:8003}
 ENRICH=${ENRICH:-http://localhost:8001}
 TOKEN=${GATEWAY_TOKEN:-change-me}
-PY=$(command -v python3 || command -v python)   # JSON разбираем питоном, jq не нужен
+PY=${DEMO_PYTHON:-}
+if [[ -z "$PY" ]]; then
+  for candidate in python python3; do
+    if "$candidate" -c 'import json' >/dev/null 2>&1; then
+      PY=$candidate
+      break
+    fi
+  done
+fi
+if [[ -z "$PY" ]] || ! "$PY" -c 'import json' >/dev/null 2>&1; then
+  echo 'Не найден рабочий Python, укажи путь в DEMO_PYTHON' >&2
+  exit 2
+fi
+export PYTHONUTF8=1
 OUT=demo-result.json
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
