@@ -32,27 +32,22 @@ def get_redis():
 
 
 def publish_cards(conn, r=None) -> int:
-    """кладём карточки всех компаний среза (если Redis лежит, лог и 0, исключение наружу не кидаем)"""
-    from platform_common.mapping import to_company_info  # лениво, так удобнее в тестах
+    """Кладём версионированные карточки. При ошибке Enrichment повторит прогрев."""
+    from platform_common.mapping import snapshot_version, to_company_info
 
     with conn.cursor() as cur:
         cur.execute("SELECT * FROM company_snapshot")
         rows = fetch_dicts(cur)
-    try:
-        r = r or get_redis()
-        pipe = r.pipeline(transaction=False)
+    r = r or get_redis()
+    with r.pipeline(transaction=False) as pipe:
         for row in rows:
             info = to_company_info(row)
-            if hasattr(info, "model_dump"):  # вдруг вернётся pydantic-модель
-                info = info.model_dump(by_alias=True, mode="json")
+            info["_snapshotVersion"] = snapshot_version(row["data_as_of"])
             card = json.dumps(info, ensure_ascii=False, default=_default)
             pipe.set(PREFIX + row["inn"], card, ex=CACHE_TTL_SECONDS)
         pipe.execute()
-        log.info("Redis: записано %d карточек, TTL %d c", len(rows), CACHE_TTL_SECONDS)
-        return len(rows)
-    except redis.RedisError as e:
-        log.error("Redis недоступен, кэш пропущен: %s", e)
-        return 0
+    log.info("Redis: записано %d карточек, TTL %d c", len(rows), CACHE_TTL_SECONDS)
+    return len(rows)
 
 
 def count_keys(r=None) -> int | None:

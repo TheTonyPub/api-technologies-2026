@@ -9,7 +9,7 @@ from redis.backoff import NoBackoff
 from redis.retry import Retry
 
 from platform_common.errors import ApiError
-from platform_common.mapping import to_company_info
+from platform_common.mapping import snapshot_version, to_company_info
 
 from .config import settings
 
@@ -19,19 +19,26 @@ cache = redis.Redis.from_url(settings.redis_url, socket_connect_timeout=0.15,
 
 
 def get_company_info(inn: str) -> tuple[dict | None, str]:
-    """Вернуть карточку и результат поиска в кэше. Ошибка Redis считается промахом."""
+    """Сверить версию карточки с PostgreSQL. Ошибка Redis считается промахом."""
     key = f"company:{inn}"
+    cached = None
     try:
         raw = cache.get(key)
         if raw is not None:
             doc = json.loads(raw)
-            if isinstance(doc, dict) and doc.get("inn") == inn:
-                return doc, "HIT"
+            if isinstance(doc, dict) and doc.get("inn") == inn and "_snapshotVersion" in doc:
+                cached = doc
     except (redis.RedisError, ValueError):
         log.warning("Не удалось прочитать карточку из Redis")
 
     try:
         with psycopg.connect(settings.database_url, connect_timeout=2, row_factory=dict_row) as conn:
+            if cached is not None:
+                version = conn.execute("SELECT data_as_of FROM company_snapshot WHERE inn = %s", (inn,)).fetchone()
+                if version is None:
+                    return None, "MISS"
+                if cached.pop("_snapshotVersion") == snapshot_version(version["data_as_of"]):
+                    return cached, "HIT"
             row = conn.execute("SELECT * FROM company_snapshot WHERE inn = %s", (inn,)).fetchone()
     except psycopg.Error:
         raise ApiError(503, "SERVICE_UNAVAILABLE", "База данных недоступна") from None
@@ -41,7 +48,8 @@ def get_company_info(inn: str) -> tuple[dict | None, str]:
     doc = to_company_info(row)
     try:
         # Если Enrichment уже обновил карточку, сохраняем его более свежую запись.
-        cache.set(key, json.dumps(doc, ensure_ascii=False), ex=settings.cache_ttl_seconds, nx=True)
+        cached_doc = {**doc, "_snapshotVersion": snapshot_version(row["data_as_of"])}
+        cache.set(key, json.dumps(cached_doc, ensure_ascii=False), ex=settings.cache_ttl_seconds, nx=True)
     except redis.RedisError:
         log.warning("Не удалось записать карточку в Redis")
     return doc, "MISS"

@@ -10,6 +10,11 @@ def iso_utc(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def snapshot_version(data_as_of: datetime) -> str:
+    """Store the full timestamp inside a Redis card for freshness checks."""
+    return data_as_of.astimezone(timezone.utc).isoformat(timespec="microseconds")
+
+
 def to_company_info(row: dict) -> dict:
     """row — строка company_snapshot (ключи = имена колонок)."""
     reg = row["registration_date"]

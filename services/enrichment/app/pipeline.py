@@ -64,6 +64,8 @@ def refresh_bank_clients(conn, checked_inns: set[str]) -> None:
 def rebuild_all(conn=None, *, checked_inns: set[str] | None = None) -> dict:
     own = conn is None
     conn = conn or connect()
+    with _lock:
+        state["built"] = False
     try:
         started = dt.datetime.now(dt.timezone.utc)
         refresh_bank_clients(conn, checked_inns if checked_inns is not None else set())
@@ -72,6 +74,10 @@ def rebuild_all(conn=None, *, checked_inns: set[str] | None = None) -> dict:
         with _lock:
             state.update(built=True, data_as_of=started, last_error=None)
         return {"snapshot_rows": rows, "cards": cards}
+    except Exception as exc:
+        with _lock:
+            state["last_error"] = repr(exc)
+        raise
     finally:
         if own:
             conn.close()
@@ -100,7 +106,8 @@ def run_forever(stop: threading.Event | None = None):
                 conn.close()
             stop.wait(POLL_SEC)
         except Exception as e:  # noqa: BLE001 - поток не должен умирать
-            state["last_error"] = repr(e)
+            with _lock:
+                state.update(built=False, last_error=repr(e))
             log.exception("Enrichment: ошибка, повтор через %.0f c", backoff)
             stop.wait(backoff)
             backoff = min(backoff * 2, 60)

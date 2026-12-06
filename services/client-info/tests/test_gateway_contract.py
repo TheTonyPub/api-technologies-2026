@@ -80,7 +80,11 @@ class ClientInfoGatewayTests(unittest.IsolatedAsyncioTestCase):
         for service in ("API Gateway", "Client Info Service"):
             self.assertTrue(any(service in line and "X-Request-Id='card-test'" in line
                                 for line in access.output), access.output)
-        self.connect.assert_called_once()
+        self.assertEqual(self.connect.call_count, 2)
+        self.assertEqual([call.args[0] for call in self.query.call_args_list], [
+            "SELECT * FROM company_snapshot WHERE inn = %s",
+            "SELECT data_as_of FROM company_snapshot WHERE inn = %s",
+        ])
 
     async def test_redis_failure_uses_postgresql(self):
         self.cache.get.side_effect = RedisConnectionError("offline")
@@ -89,6 +93,16 @@ class ClientInfoGatewayTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((response.status_code, response.headers["X-Cache"]), (200, "MISS"))
         self.assertEqual(response.json()["inn"], INN)
         self.connect.assert_called_once()
+
+    async def test_snapshot_change_rejects_old_cache_entry(self):
+        first = await self.client.get(PATH, headers=HEADERS)
+        self.assertEqual(first.status_code, 200)
+        self.query.return_value.fetchone.return_value = {
+            **ROW, "legal_address": "New address", "data_as_of": ROW["data_as_of"].replace(microsecond=1),
+        }
+        second = await self.client.get(PATH, headers=HEADERS)
+        self.assertEqual(second.headers["X-Cache"], "MISS")
+        self.assertEqual(second.json()["legalAddress"], "New address")
 
     async def test_unknown_company_preserves_trace(self):
         self.query.return_value.fetchone.return_value = None

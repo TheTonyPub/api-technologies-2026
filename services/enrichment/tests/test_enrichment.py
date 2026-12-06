@@ -81,6 +81,26 @@ def test_rebuild_is_idempotent_and_picks_up_changes(db):
     assert "Казань" in r.get("company:9970000007").decode()
 
 
+def test_redis_publish_failure_leaves_snapshot_unready(db, monkeypatch):
+    from redis.exceptions import ConnectionError
+
+    conn, _ = db
+    pipeline.rebuild_all(conn)
+
+    def offline():
+        raise ConnectionError("test Redis offline")
+
+    with monkeypatch.context() as patches:
+        patches.setattr(cache, "get_redis", offline)
+        with pytest.raises(ConnectionError):
+            pipeline.rebuild_all(conn)
+        assert pipeline.state["built"] is False
+        assert pipeline.state["last_error"]
+
+    pipeline.rebuild_all(conn)
+    assert pipeline.state["built"] is True
+
+
 def test_abs_failure_keeps_previous_flags(db, monkeypatch):
     conn, _ = db
     pipeline.rebuild_all(conn)
