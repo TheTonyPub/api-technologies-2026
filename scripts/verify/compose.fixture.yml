@@ -1,0 +1,21 @@
+services:
+  fixture:
+    image: python:3.11-slim
+    command: ["python", "/fixture.py"]
+    ports: ["127.0.0.1:${VERIFY_FIXTURE_PORT:-18009}:8000"]
+    volumes:
+      - ./scripts/verify/fixture.py:/fixture.py:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+  loader:
+    depends_on:
+      fixture: {condition: service_healthy}
+  enrichment:
+    depends_on:
+      fixture: {condition: service_healthy}
+  ml-model:
+    volumes:
+      - ./models:/models:ro

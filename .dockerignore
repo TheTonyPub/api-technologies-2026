@@ -6,5 +6,6 @@ models
 architecture
 contracts
 docs
+reports
 **/__pycache__
 **/*.pyc

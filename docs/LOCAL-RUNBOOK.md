@@ -41,6 +41,8 @@ flowchart LR
 
 PostgreSQL 16 слушает порт `5432`, Redis 7 — `6379`, Kafka — `127.0.0.1:29092`. В контейнерах используются имена `postgres:5432`, `redis:6379`, `kafka:9092` и `ml-model:50051`. Kafka работает в KRaft на одном брокере. Сервис инициализации `kafka-topics` создаёт `company.changes` и `company.audit` и штатно выходит с кодом 0. [Compose](../docker-compose.yml) · [Kafka Compose](../compose.kafka.yml)
 
+Compose публикует внутренние сервисы, базы и брокер на `127.0.0.1`. Для доступа с другой машины используется Gateway с Bearer-токеном. `GATEWAY_HOST_BIND=127.0.0.1` ограничивает шлюз локальным доступом.
+
 ### Как обновляются данные
 
 1. Loader вызывает `Authenticate` и постраничный `GetCompanyList`. Для каждого ИНН берёт `GetCompanyShortReport`, а при наличии группы запрашивает `GetCompanyGroup`. По умолчанию восемь потоков делят лимит в пять SOAP-запросов в секунду. Loader повторяет временные сбои и может продолжить первичную загрузку с пропущенных ИНН. [SOAP-клиент](../services/loader/app/soap_client.py) · [Loader](../services/loader/app/loader.py)
@@ -82,6 +84,12 @@ docker compose up -d --wait postgres
 
 ```powershell
 docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U $POSTGRES_USER -d $POSTGRES_DB -f /docker-entrypoint-initdb.d/002_company_outbox.sql'
+```
+
+На существующем томе после `002` примени `003`. Она сохраняет строки с обратной границей, выравнивает `valid_to` до `valid_from` и проверяет интервалы на уровне PostgreSQL. Если новый отчёт содержит изменённые атрибуты и `ActualDate` раньше текущей версии, Loader пропускает отчёт и пишет причину в лог.
+
+```powershell
+docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U $POSTGRES_USER -d $POSTGRES_DB -f /docker-entrypoint-initdb.d/003_scd2_interval.sql'
 ```
 
 Затем проверь конфигурацию и запусти сервисы.
@@ -190,6 +198,8 @@ docker compose -p api-fixture down
 
 ### Python и Go
 
+Полный набор, включая отказ Redis, Kafka и PostgreSQL, запускается в изолированном проекте. [Сквозная проверка](VERIFY.md)
+
 Понадобятся Python 3.11 и Go 1.24+. Открой отдельный PowerShell для тестовых переменных окружения. Для интеграционных тестов ниже поднимаются отдельные PostgreSQL и Redis на портах 15432 и 16379. Тесты Enrichment пересобирают витрину и меняют тестовые ключи Redis.
 
 ```powershell
@@ -223,7 +233,7 @@ docker stop api-test-pg api-test-redis
 Remove-Item Env:DATABASE_URL,Env:LOADER_TEST_DATABASE_URL,Env:TEST_DATABASE_URL,Env:REDIS_URL,Env:ABS_URL,Env:TEAM_API_KEY,Env:PYTHONPATH
 ```
 
-`dev.py test` запускает Loader, SCD2, общее преобразование данных, признаки Scoring, проверки Gateway с Client Info и Group Companies. Enrichment запускается отдельной командой pytest. У Go сейчас нет файлов `_test.go`, поэтому `go test` проверяет сборку пакетов, а доставку и транзакцию проверяют отдельные сценарии Kafka. [CI](../.github/workflows/ci.yml)
+`dev.py test` запускает Loader, SCD2, общее преобразование данных, признаки Scoring, проверки Gateway с Client Info и Group Companies. Enrichment запускается отдельной командой pytest. `go test` проверяет пороги и ошибки healthcheck Publisher, а доставку и транзакцию проверяют сценарии на живой Kafka. [CI](../.github/workflows/ci.yml)
 
 ### Сквозное демо
 
@@ -238,7 +248,7 @@ export DEMO_SCORING_INNS="0201141964 0201419137 0204853543"
 bash scripts/demo.sh
 ```
 
-Если примеров нет в твоём наборе данных, подставь реальные ИНН из витрины. Smoke проверяет HTTP `/health` на портах 8000–8005 и запрашивает статус Loader. Demo сам вызывает `POST /sync`, ждёт витрину и пишет `demo-result.json`. Для строгой приёмки подай `DEMO_EXPECTED_SPARK=/path/to/expected-spark.json` и запусти `bash scripts/demo.sh --acceptance`. Сгенерируй эталон командой `python -m tools.expected spark --at "$CHECK_AT" --since "$INITIAL_LOADED_AT"` в каталоге `external-services` из ветки `infra/external-services`. Используй одинаковое окно синхронизации и эталона с изменением адреса или группы. [Приёмка в README](../README.md#проверка-перед-сдачей)
+Если примеров нет в твоём наборе данных, подставь реальные ИНН из витрины. Smoke проверяет HTTP `/health` на портах 8000–8005 и запрашивает статус Loader. Demo сам вызывает `POST /sync`, ждёт витрину и пишет `demo-result.json`. Чтобы выбрать интерпретатор для разбора JSON, задай `DEMO_PYTHON`. Для строгой приёмки подай `DEMO_EXPECTED_SPARK=/path/to/expected-spark.json` и запусти `bash scripts/demo.sh --acceptance`. Сгенерируй эталон командой `python -m tools.expected spark --at "$CHECK_AT" --since "$INITIAL_LOADED_AT"` в каталоге `external-services` из ветки `infra/external-services`. Используй одинаковое окно синхронизации и эталона с изменением адреса или группы. [Приёмка в README](../README.md#проверка-перед-сдачей)
 
 Чтобы сверить оценки Gateway с прямым вызовом того же файла модели, установи зависимости ML и передай те же настройки `GATEWAY_TOKEN`, `SCORING_AS_OF` и хостовый `DATABASE_URL`, если они отличаются от стандартных. Затем укажи три ИНН из витрины.
 
