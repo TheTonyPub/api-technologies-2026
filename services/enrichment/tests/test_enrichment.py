@@ -200,9 +200,10 @@ def test_history_endpoint(db):
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
     from app.history import router
+    from platform_common.errors import install
     conn, _ = db
     scd2.upsert_company(conn, _co(7, legal_address="г. Казань"), T0 + dt.timedelta(hours=1))
-    app = FastAPI(); app.include_router(router)
+    app = FastAPI(); install(app); app.include_router(router)
     cl = TestClient(app)
     body = cl.get("/v1/internal/companies/9970000007/history").json()
     assert body["versionsCount"] == 2
@@ -211,6 +212,7 @@ def test_history_endpoint(db):
     assert body["versions"][0]["validTo"] and body["versions"][1]["isCurrent"] is True
     r = cl.get("/v1/internal/companies/9979999999/history")
     assert r.status_code == 404 and r.json()["code"] == "COMPANY_NOT_FOUND"
+    assert r.json()["traceId"] == r.headers["X-Request-Id"]
 
 
 def test_service_builds_and_refreshes_snapshot(db, monkeypatch):

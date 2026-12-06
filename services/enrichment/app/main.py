@@ -6,6 +6,7 @@ import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from platform_common.errors import install
 
 from .history import router as history_router
 from .pipeline import run_forever
@@ -25,6 +26,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="enrichment", lifespan=lifespan)
+install(app)
 app.include_router(status_router)
 app.include_router(history_router)
 

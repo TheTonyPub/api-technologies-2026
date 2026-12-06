@@ -1,9 +1,12 @@
 """История версий компании и изменения её полей."""
-from fastapi import APIRouter, Request
+from typing import Annotated
+
+from fastapi import APIRouter, Path
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
+from platform_common.errors import INN_PATTERN, ApiError
 
-from .store import connect, fetch_dicts
+from .store import connect, fetch_dicts, pg
 
 router = APIRouter()
 
@@ -18,20 +21,19 @@ def diff_versions(prev: dict | None, cur: dict) -> list[dict]:
 
 
 @router.get("/v1/internal/companies/{inn}/history")
-def company_history(inn: str, request: Request):
-    conn = connect()
+def company_history(inn: Annotated[str, Path(pattern=INN_PATTERN)]):
     try:
-        with conn.cursor() as cur:
-            cur.execute("SELECT * FROM company_versions WHERE inn = %s ORDER BY valid_from, id", (inn,))
-            rows = fetch_dicts(cur)
-    finally:
-        conn.close()
+        conn = connect()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM company_versions WHERE inn = %s ORDER BY valid_from, id", (inn,))
+                rows = fetch_dicts(cur)
+        finally:
+            conn.close()
+    except pg.Error:
+        raise ApiError(503, "SERVICE_UNAVAILABLE", "База данных недоступна") from None
     if not rows:
-        return JSONResponse(
-            status_code=404,
-            content={"code": "COMPANY_NOT_FOUND", "message": f"Компания {inn} не найдена",
-                     "traceId": request.headers.get("X-Request-Id")},
-        )
+        raise ApiError(404, "COMPANY_NOT_FOUND", f"Компания {inn} не найдена")
     versions, prev = [], None
     for r in rows:
         versions.append({
