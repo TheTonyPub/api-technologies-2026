@@ -100,6 +100,7 @@ class Report:
         valid = result.returncode == 0 and validate(stdout)
         output = stdout if valid else (result.stderr.strip() or stdout)
         self.expect(name, valid, f"{service} exit={result.returncode} ({elapsed:.3f} с) {output[:500]}")
+        return stdout if valid else None
 
 
 def sync_and_wait(report, enrichment, timeout):
@@ -196,7 +197,26 @@ def check_api(report, args, token):
     report.http("Gateway скоринг", f"{gateway}/{args.inn}/scoring", token=token, validate=scoring)
 
 
-def check_infrastructure(report):
+def wait_outbox(report, timeout):
+    deadline = time.monotonic() + timeout
+    while True:
+        pending = report.compose("PostgreSQL ожидающие события", "postgres", "sh", "-ec",
+                                 "psql -XAt -v ON_ERROR_STOP=1 -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" "
+                                 "-c 'SELECT count(*) FROM company_outbox WHERE published_at IS NULL'",
+                                 validate=str.isdecimal)
+        if pending is None:
+            return
+        if int(pending) == 0:
+            report.record("OK", "Доставка outbox", "очередь пуста")
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            report.record("FAIL", "Доставка outbox", f"за {timeout:g} с не доставлено событий: {pending}")
+            return
+        time.sleep(min(2, remaining))
+
+
+def check_infrastructure(report, outbox_timeout):
     report.compose("PostgreSQL схема и outbox", "postgres", "sh", "-ec",
                    "psql -X -v ON_ERROR_STOP=1 -U \"$POSTGRES_USER\" -d \"$POSTGRES_DB\" "
                    "-c 'SELECT count(*) AS snapshot_rows FROM company_snapshot' "
@@ -205,6 +225,7 @@ def check_infrastructure(report):
     report.compose("Kafka топики", "kafka", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server",
                    "kafka:9092", "--list", validate=lambda text: {"company.changes", "company.audit"}
                    <= set(text.splitlines()))
+    wait_outbox(report, outbox_timeout)
     report.compose("Publisher healthcheck", "event-publisher", "/publisher", "-healthcheck")
     report.compose("ML Model gRPC GetInfo", "ml-model", "python", "-c",
                    "import grpc, scoring_pb2 as pb, scoring_pb2_grpc as rpc; "
@@ -248,6 +269,7 @@ def main():
     parser.add_argument("--log", type=Path, default=ROOT / "project-check.log", help="путь к файлу лога")
     parser.add_argument("--timeout", type=positive_seconds, default=3, help="таймаут HTTP, с")
     parser.add_argument("--compose-timeout", type=positive_seconds, default=15, help="таймаут команды Docker, с")
+    parser.add_argument("--outbox-timeout", type=positive_seconds, default=60, help="ожидание доставки outbox, с")
     parser.add_argument("--sync", action="store_true", help="вызвать Loader POST /sync и дождаться витрины")
     parser.add_argument("--sync-timeout", type=positive_seconds, default=180, help="таймаут каждой фазы sync, с")
     parser.add_argument("--http-only", action="store_true", help="пропустить проверки через Docker Compose")
@@ -276,7 +298,7 @@ def main():
     if args.http_only:
         report.record("SKIP", "Инфраструктура", "режим --http-only")
     else:
-        check_infrastructure(report)
+        check_infrastructure(report, args.outbox_timeout)
     if args.monitoring:
         check_monitoring(report)
     LOG.info("Итог | OK=%d FAIL=%d SKIP=%d", report.counts["OK"], report.counts["FAIL"], report.counts["SKIP"])

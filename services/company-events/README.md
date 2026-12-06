@@ -34,6 +34,7 @@ Kafka CLI → company.changes → Go processor → company.audit
 
 ```powershell
 docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U $POSTGRES_USER -d $POSTGRES_DB -f /docker-entrypoint-initdb.d/002_company_outbox.sql'
+docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U $POSTGRES_USER -d $POSTGRES_DB -f /docker-entrypoint-initdb.d/003_scd2_interval.sql'
 ```
 
 `cmd/publisher` выбирает ожидающие строки по `version_id` и отправляет в
@@ -44,6 +45,8 @@ docker compose exec -T postgres sh -c 'psql -v ON_ERROR_STOP=1 -U $POSTGRES_USER
 Если Kafka приняла сообщение, а PostgreSQL не сохранил отметку, продьюсер
 может отправить сообщение повторно. Это доставка at-least-once со стабильным
 `event_id`, по которому потребитель может распознать повтор.
+
+`/publisher -healthcheck` проверяет PostgreSQL, чтение outbox и доступность Kafka. Он завершится с ошибкой, если самой старой ожидающей записи больше `OUTBOX_MAX_AGE_SECONDS` секунд. Значение по умолчанию — 60 секунд. Возраст измеряется по времени PostgreSQL.
 
 ### Запуск продьюсера
 

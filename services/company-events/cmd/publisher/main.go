@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -79,6 +80,13 @@ func run(ctx context.Context, once, healthcheck bool) error {
 	defer client.Close()
 
 	if healthcheck {
+		maxAge, err := outboxMaxAge(os.Getenv("OUTBOX_MAX_AGE_SECONDS"))
+		if err != nil {
+			return err
+		}
+		if err := checkOutbox(ctx, db.QueryRow, maxAge); err != nil {
+			return err
+		}
 		return client.Ping(ctx)
 	}
 
@@ -106,6 +114,32 @@ func run(ctx context.Context, once, healthcheck bool) error {
 		}
 	}
 	return ctx.Err()
+}
+
+func outboxMaxAge(value string) (time.Duration, error) {
+	if value == "" {
+		return time.Minute, nil
+	}
+	seconds, err := strconv.ParseUint(value, 10, 32)
+	if err != nil || seconds == 0 {
+		return 0, errors.New("OUTBOX_MAX_AGE_SECONDS must be a positive integer in seconds")
+	}
+	return time.Duration(seconds) * time.Second, nil
+}
+
+func checkOutbox(ctx context.Context, query func(context.Context, string, ...any) pgx.Row, maxAge time.Duration) error {
+	var ageSeconds float64
+	err := query(ctx, `
+		SELECT COALESCE(EXTRACT(EPOCH FROM (statement_timestamp() - MIN(occurred_at))), 0)::float8
+		FROM company_outbox WHERE published_at IS NULL
+	`).Scan(&ageSeconds)
+	if err != nil {
+		return fmt.Errorf("check company_outbox: %w", err)
+	}
+	if ageSeconds > maxAge.Seconds() {
+		return fmt.Errorf("oldest pending outbox event is %.1fs old (limit %.1fs)", ageSeconds, maxAge.Seconds())
+	}
+	return nil
 }
 
 func publishNext(ctx context.Context, db *pgxpool.Pool, client *kgo.Client) (bool, error) {
