@@ -118,7 +118,7 @@ def upsert_company(conn, company: dict, now, *, commit: bool = True) -> bool:
         cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (inn,))
 
         cur.execute(
-            "SELECT id, attrs_hash FROM company_versions "
+            "SELECT id, attrs_hash, valid_from FROM company_versions "
             "WHERE inn = %s AND is_current FOR UPDATE",
             (inn,),
         )
@@ -128,6 +128,9 @@ def upsert_company(conn, company: dict, now, *, commit: bool = True) -> bool:
             return False  # ничего не изменилось
 
         if current is not None:
+            if now < current[2]:
+                log.warning("Пропущен устаревший отчёт по ИНН %s: %s < %s", inn, now, current[2])
+                return False
             # сначала закрываем старую, потом вставляем новую (иначе ux_company_current)
             cur.execute(
                 "UPDATE company_versions SET valid_to = %s, is_current = false WHERE id = %s",

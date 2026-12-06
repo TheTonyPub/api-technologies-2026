@@ -118,6 +118,21 @@ class Scd2Tests(unittest.TestCase):
         self.assertFalse(scd2.upsert_company(conn, c2, T1 + dt.timedelta(hours=1)))
         self.assertEqual(_versions(conn, "9980000001"), before)
 
+    def test_older_report_does_not_replace_current_version(self):
+        conn = self.conn
+        company = _company()
+        scd2.upsert_company(conn, company, T1)
+        before = _versions(conn, company["inn"])
+        self.assertFalse(scd2.upsert_company(conn, {**company, "legal_address": "Old address"}, T0))
+        self.assertEqual(_versions(conn, company["inn"]), before)
+        self.assertIsNone(conn.execute("SELECT 1 FROM company_outbox WHERE inn = %s", (company["inn"],)).fetchone())
+
+    def test_database_rejects_reversed_interval(self):
+        company = _company()
+        scd2.upsert_company(self.conn, company, T1)
+        with self.assertRaises(pg.errors.CheckViolation), self.conn.transaction():
+            self.conn.execute("UPDATE company_versions SET valid_to = %s WHERE inn = %s", (T0, company["inn"]))
+
     def test_hash_ignores_key_order_and_service_fields(self):
         a = _company()
         b = dict(reversed(list(a.items())))
