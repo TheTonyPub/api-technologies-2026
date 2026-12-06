@@ -1,4 +1,4 @@
-"""в Redis ключ company:{inn}, значение это JSON карточки (platform_common.mapping.to_company_info)"""
+"""В Redis ключ company:{inn}, значение это JSON карточки (platform_common.mapping.to_company_info)"""
 import json
 import logging
 import os
@@ -13,12 +13,10 @@ CACHE_TTL_SECONDS = int(os.getenv("CACHE_TTL_SECONDS", "3600"))
 REDIS_URL = os.getenv("REDIS_URL") or "redis://{h}:{p}/0".format(
     h=os.getenv("REDIS_HOST", "redis"), p=os.getenv("REDIS_PORT", "6379"))
 PREFIX = "company:"
+REDIS_ENABLED = os.getenv("REDIS_ENABLED", "true").lower() in ("true", "1", "yes")
 
 
 def _default(v):
-    """запасная сериализация на всякий случай
-    dataAsOf по контракту это ISO с 'Z', его как раз должен отдавать to_company_info
-    тут просто страховка от str(datetime) с пробелом"""
     import datetime as dt
     if isinstance(v, dt.datetime):
         return v.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ") if v.tzinfo else v.isoformat()
@@ -28,11 +26,17 @@ def _default(v):
 
 
 def get_redis():
+    if not REDIS_ENABLED:
+        return None
     return redis.Redis.from_url(REDIS_URL, socket_timeout=3, socket_connect_timeout=3)
 
 
 def publish_cards(conn, r=None) -> int:
     """Кладём версионированные карточки. При ошибке Enrichment повторит прогрев."""
+    if not REDIS_ENABLED:
+        log.info("Redis disabled, skipping cache publish")
+        return 0
+
     from platform_common.mapping import snapshot_version, to_company_info
 
     with conn.cursor() as cur:
@@ -51,6 +55,8 @@ def publish_cards(conn, r=None) -> int:
 
 
 def count_keys(r=None) -> int | None:
+    if not REDIS_ENABLED:
+        return None
     try:
         r = r or get_redis()
         return sum(1 for _ in r.scan_iter(match=PREFIX + "*", count=500))
