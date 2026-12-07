@@ -1,0 +1,58 @@
+# Пример пайплайна для этого сервиса. Чтобы он заработал в своём репозитории,
+# положите файл в .github/workflows/ci.yml и поправьте пути (working-directory).
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - run: pytest -q                     # модульные, интеграционные и контрактные тесты
+
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - name: openapi.json в репозитории совпадает с кодом
+        run: python export_openapi.py | diff - openapi.json
+      - if: github.event_name == 'pull_request'
+        run: git fetch --depth=1 origin ${{ github.base_ref }}
+      - name: Нет ломающих изменений относительно основной ветки
+        if: github.event_name == 'pull_request'
+        uses: oasdiff/oasdiff-action/breaking@v0
+        with:
+          base: 'origin/${{ github.base_ref }}:openapi.json'
+          revision: 'HEAD:openapi.json'
+          fail-on: ERR
+
+  smoke:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker compose up -d --build --wait   # ждём, пока healthcheck станет healthy
+      - run: curl -fsS localhost:8000/readyz
+      - name: Smoke-тест в живом окружении
+        run: |
+          curl -fsS -X POST localhost:8000/v1/tasks \
+            -H 'Content-Type: application/json' -d '{"title":"smoke"}'
+      - if: failure()
+        run: docker compose logs api
+      - run: docker compose down -v

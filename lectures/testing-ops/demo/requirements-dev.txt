@@ -1,0 +1,6 @@
+-r requirements.txt
+httpx2==2.18.1
+pytest==9.2.0
+respx==0.23.1
+schemathesis==4.35.1
+locust==2.48.0
