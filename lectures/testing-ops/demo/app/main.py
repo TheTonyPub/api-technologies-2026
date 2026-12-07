@@ -4,6 +4,7 @@
 """
 
 import os
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from typing import Annotated, Optional
 
@@ -16,7 +17,15 @@ from app.schemas import ErrorResponse, Priority, TaskCreate, TaskResponse, TaskU
 from app.storage import TaskRepo, get_repo
 
 setup_logging()
-app = FastAPI(title="Task Tracker", version="0.8.0")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    yield
+    await notifier.close_client()  # закрываем общий HTTP-клиент при остановке
+
+
+app = FastAPI(title="Task Tracker", version="0.8.0", lifespan=lifespan)
 app.middleware("http")(observe)
 
 if os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT"):

@@ -23,8 +23,8 @@ def test_unknown_task_is_404(client):
 @pytest.mark.parametrize("body", [
     {},                                        # нет title
     {"title": "ab"},                           # короче 3 символов
-    {"title": "Задача", "estimate_hours": 0},  # gt=0
-    {"title": "Задача", "priority": "urgent"}, # нет такого enum
+    {"title": "abc", "estimate_hours": 0},     # gt=0
+    {"title": "abc", "priority": "urgent"},    # нет такого enum
 ])
 def test_invalid_body_is_422(client, body):
     assert client.post("/v1/tasks", json=body).status_code == 422
