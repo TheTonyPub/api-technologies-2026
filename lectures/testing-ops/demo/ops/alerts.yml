@@ -1,0 +1,36 @@
+# Правила алертов Prometheus для Task Tracker.
+# Будим дежурного (severity: page) только по симптомам, которые видят пользователи.
+# Ресурсы и причины (severity: warning) уходят в рабочий чат или тикет.
+groups:
+  - name: task-tracker-symptoms
+    rules:
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m]))
+            / sum(rate(http_requests_total[5m])) > 0.01
+        for: 10m            # короткий всплеск не будит человека
+        labels:
+          severity: page
+        annotations:
+          summary: "Больше 1 % ответов 5xx 10 минут подряд"
+          runbook: "README.md#runbook-растёт-доля-5xx"
+
+      - alert: SlowResponses
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(http_request_duration_seconds_bucket[5m]))) > 0.3
+        for: 10m
+        labels:
+          severity: page
+        annotations:
+          summary: "p95 времени ответа выше 300 мс 10 минут подряд"
+
+  - name: task-tracker-resources
+    rules:
+      - alert: HighCpu
+        expr: rate(process_cpu_seconds_total{job="task-tracker"}[5m]) > 0.8
+        for: 30m
+        labels:
+          severity: warning   # предупреждение, а не ночной звонок
+        annotations:
+          summary: "Процесс API загружает CPU больше чем на 80 % полчаса"

@@ -1,0 +1,125 @@
+{
+  "info": {
+    "name": "Task Tracker",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8000"
+    },
+    {
+      "key": "taskId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Создать задачу",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/v1/tasks",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "v1",
+            "tasks"
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"title\": \"Проверить Postman\", \"priority\": \"high\"}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"201 и задача создана\", () => {",
+              "    pm.response.to.have.status(201);",
+              "    const task = pm.response.json();",
+              "    pm.expect(task.title).to.eql(\"Проверить Postman\");",
+              "    pm.collectionVariables.set(\"taskId\", task.task_id);",
+              "});",
+              "pm.test(\"ответ быстрее 300 мс\", () => {",
+              "    pm.expect(pm.response.responseTime).to.be.below(300);",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Получить задачу",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/v1/tasks/{{taskId}}",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "v1",
+            "tasks",
+            "{{taskId}}"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"200 и та же задача\", () => {",
+              "    pm.response.to.have.status(200);",
+              "    pm.expect(pm.response.json().task_id).to.eql(Number(pm.collectionVariables.get(\"taskId\")));",
+              "});",
+              "pm.test(\"есть X-Request-ID\", () => pm.response.to.have.header(\"X-Request-ID\"));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Несуществующая задача",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{baseUrl}}/v1/tasks/999999",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "v1",
+            "tasks",
+            "999999"
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test(\"404\", () => pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

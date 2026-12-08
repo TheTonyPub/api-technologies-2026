@@ -46,11 +46,16 @@ python export_openapi.py > openapi.json     # обновить контракт 
 
 Пример пайплайна CI: [`ci/github-actions.yml`](ci/github-actions.yml).
 
+Ещё:
+- коллекция Postman с тестами запросов: [`postman/task-tracker.postman_collection.json`](postman/task-tracker.postman_collection.json), импортируется в Postman, Insomnia и Bruno;
+- профиль вызова внешнего сервиса: `pip install pyinstrument && python profile_notify.py`.
+
 ## Эксплуатация
 
 - `GET /healthz` — процесс жив (liveness). `GET /readyz` — готов принимать трафик (readiness), 503 если хранилище недоступно.
 - Логи — JSON в stdout, у каждой строки есть `request_id` (из заголовка `X-Request-ID` или новый) и `trace_id`, если включена трассировка.
 - Метрики: `http_requests_total{method,route,status}` и гистограмма `http_request_duration_seconds{method,route}`.
+- Запросы для дашборда: [`ops/queries.promql`](ops/queries.promql). Правила алертов: [`ops/alerts.yml`](ops/alerts.yml), их видно в Prometheus на вкладке Alerts.
 
 ### Runbook: растёт доля 5xx
 
