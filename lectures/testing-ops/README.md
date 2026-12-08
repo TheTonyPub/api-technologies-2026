@@ -28,6 +28,7 @@ pytest -q
 | Docker-образ | [demo/Dockerfile](demo/Dockerfile), [demo/.dockerignore](demo/.dockerignore) |
 | Docker Compose: api, Prometheus, Jaeger | [demo/compose.yaml](demo/compose.yaml) |
 | CI: тесты, контракт, oasdiff, smoke | [demo/ci/github-actions.yml](demo/ci/github-actions.yml) |
+| pre-commit: линтеры перед коммитом | [demo/.pre-commit-config.yaml](demo/.pre-commit-config.yaml) |
 | Health-check `/healthz` и `/readyz` | [demo/app/main.py](demo/app/main.py) |
 | JSON-логи с `request_id` и `trace_id`, метрики RED | [demo/app/observability.py](demo/app/observability.py) |
 | Запросы PromQL | [demo/ops/queries.promql](demo/ops/queries.promql) |

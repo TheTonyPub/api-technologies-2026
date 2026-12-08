@@ -1,0 +1,18 @@
+# Проверки перед каждым коммитом.
+# В своём проекте файл лежит в корне репозитория. Здесь он в demo/, поэтому из корня курса: pre-commit run -c lectures/testing-ops/demo/.pre-commit-config.yaml --all-files
+# Один раз: pip install pre-commit && pre-commit install
+# Вручную по всем файлам (так же запускают в CI): pre-commit run --all-files
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.8.4
+    hooks:
+      - id: ruff          # линтер
+        args: [--fix]
+      - id: ruff-format   # форматтер
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v5.0.0
+    hooks:
+      - id: check-yaml
+      - id: end-of-file-fixer
+      - id: check-added-large-files
+      - id: detect-private-key
