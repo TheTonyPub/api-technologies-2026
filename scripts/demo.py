@@ -72,6 +72,9 @@ def wait_for(check, description, timeout=180, interval=3):
             result = check()
             if result is not None:
                 return result
+        except HTTPError as error:
+            if error.code not in (408, 429) and not 500 <= error.code < 600:
+                raise
         except (URLError, TimeoutError, ConnectionError):
             pass
         time.sleep(interval)
@@ -116,6 +119,19 @@ def sample_candidates(server_ids, setting, preferred):
             raise RuntimeError(f'{setting} server {selected} is absent from the catalog')
         return [selected]
     return sorted(server_ids, key=lambda server_id: (server_id != preferred, server_id))
+
+
+def has_daily_history(points, start, end):
+    if not isinstance(points, list) or len(points) != (end - start).days:
+        return False
+    for index, point in enumerate(points):
+        try:
+            timestamp = datetime.fromisoformat(point['timestamp'])
+        except (KeyError, TypeError, ValueError):
+            return False
+        if timestamp != start + timedelta(days=index):
+            return False
+    return True
 
 
 def main():
@@ -174,7 +190,7 @@ def main():
         window = {'from': start.isoformat(), 'to': end.isoformat(), 'resolution': 'daily'}
         for sid in sample_candidates(server_ids, 'DEMO_HISTORY_SERVER', 'srv-001'):
             points = read(f'/servers/{sid}/metrics', window, quiet=True)['points']
-            if len(points) == 30:
+            if has_daily_history(points, start, end):
                 result['history'] = {'serverId': sid, 'points': 30, 'first': points[0], 'last': points[-1]}
                 break
         else:

@@ -2,14 +2,35 @@ import json
 import os
 import unittest
 from contextlib import redirect_stderr
-from datetime import datetime
+from datetime import datetime, timedelta
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from scripts import demo
+
+
+class WaitForTests(unittest.TestCase):
+    def test_bad_credentials_fail_on_first_attempt(self):
+        error = HTTPError('https://example.test', 401, 'Unauthorized', {}, None)
+        check = Mock(side_effect=[error, AssertionError('Unexpected retry after HTTP 401')])
+        with patch.object(demo.time, 'sleep') as sleep, self.assertRaises(HTTPError):
+            demo.wait_for(check, 'authorized request')
+        check.assert_called_once()
+        sleep.assert_not_called()
+
+    def test_temporary_http_errors_can_recover(self):
+        for code in (429, 503):
+            with self.subTest(code=code):
+                error = HTTPError('https://example.test', code, 'Try again', {}, None)
+                check = Mock(side_effect=[error, 'ready'])
+                with patch.object(demo.time, 'sleep') as sleep:
+                    self.assertEqual(demo.wait_for(check, 'service startup'), 'ready')
+                self.assertEqual(check.call_count, 2)
+                sleep.assert_called_once()
 
 
 class DemoTests(unittest.TestCase):
@@ -55,8 +76,11 @@ class DemoTests(unittest.TestCase):
         if resource == 'current-state':
             return {'serverId': server, 'stale': server == 'srv-101'}
         if resource == 'metrics':
-            return {'points': ([{'timestamp': f'2026-11-{day:02d}T00:00:00Z'} for day in range(1, 31)]
-                               if server == 'srv-102' else [])}
+            start = datetime.fromisoformat(params['from'])
+            points = [{'timestamp': (start + timedelta(days=index)).isoformat()} for index in range(30)]
+            if server == 'srv-101':
+                points[-1] = points[-2]
+            return {'points': points}
         if resource == 'forecasts':
             return {
                 'serverId': server, 'horizon': params['horizon'],
@@ -87,6 +111,12 @@ class DemoTests(unittest.TestCase):
         report = json.loads(self.report_path.read_text())
         self.assertFalse(report['ok'])
         self.assertIn('Expected 40 monitored servers, got 2', report['error'])
+
+    def test_missing_day_cannot_be_replaced_by_a_duplicate(self):
+        with patch.dict(os.environ, {'DEMO_HISTORY_SERVER': 'srv-101'}):
+            self.assertEqual(demo.main(), 1)
+        report = json.loads(self.report_path.read_text())
+        self.assertIn('No selected server has 30 daily points', report['error'])
 
     def test_reports_missing_requested_sample(self):
         with patch.dict(os.environ, {'DEMO_HISTORY_SERVER': 'srv-000'}):

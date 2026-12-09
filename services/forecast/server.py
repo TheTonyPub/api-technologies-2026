@@ -1,12 +1,15 @@
 import datetime as dt
 import os
+from concurrent import futures
+
 import grpc
 import psycopg
-from concurrent import futures
+
 from contracts.forecast.forecast_pb2 import ForecastPredict
 from contracts.forecast import forecast_pb2_grpc
 from contracts.forecast.forecast_pb2_grpc import ForecastServiceServicer
-from services.forecast.prototype import get_art, predict_server_metrics
+from services.forecast.prototype import HISTORY_DAYS, get_art, predict_server_metrics
+
 
 def read_daily_history(cursor, server_id, start_day, end_day):
     query = (
@@ -17,43 +20,53 @@ def read_daily_history(cursor, server_id, start_day, end_day):
     )
     cursor.execute(query, [server_id, start_day, end_day])
     data = cursor.fetchall()
-    if len(data) != 30:
+    if len(data) != HISTORY_DAYS:
         return None
     points = []
     for day, cpu, ram, disk in data:
-        point = {"ts": f"{day.isoformat()}T00:00:00Z","cpuPercent": cpu,"ramPercent": ram,"diskPercent": disk,}
+        point = {
+            'ts': f'{day.isoformat()}T00:00:00Z',
+            'cpuPercent': cpu,
+            'ramPercent': ram,
+            'diskPercent': disk,
+        }
         points.append(point)
     return {"points": points}
 
+
 class ForecastService(ForecastServiceServicer):
-    def __init__(self,art,database_url):
+    def __init__(self, art, database_url):
         self.art = art
         self.database_url = database_url
 
-    def Request(self,request,context):
+    def Request(self, request, context):
         horizon = request.horizon
         mode = request.mode
-        if horizon not in ['1d','1m','6m','1y']:
+        if horizon not in ('1d', '1m', '6m', '1y'):
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, 'Incorrect Horizon')
-        if mode not in ['peak','mean']:
-                context.abort(grpc.StatusCode.INVALID_ARGUMENT, 'Invalid mode')
-        server = {"serverId" :request.serverID}
+        if mode not in ('peak', 'mean'):
+            context.abort(grpc.StatusCode.INVALID_ARGUMENT, 'Invalid mode')
+        server = {'serverId': request.serverID}
         end_day = dt.datetime.now(dt.timezone.utc).date()
-        start_day = end_day - dt.timedelta(days=30)
+        start_day = end_day - dt.timedelta(days=HISTORY_DAYS)
         try:
             with psycopg.connect(self.database_url, connect_timeout=5) as conn:
                 with conn.cursor() as cur:
                     result = read_daily_history(cur, request.serverID, start_day, end_day)
         except psycopg.OperationalError:
             context.abort(grpc.StatusCode.UNAVAILABLE, 'Database is unavailable')
-        if result is not None:
-            data = predict_server_metrics(server = server,horizon = horizon, art=self.art, mode = mode, metrics = result)
-        else:
+        if result is None:
             context.abort(grpc.StatusCode.FAILED_PRECONDITION, 'Insufficient history for a forecast')
-        if len(data) == 3:
-            return ForecastPredict(values_cpu=data['cpu'] ,values_ram=data['ram'],values_disk=data['disk'])
-        else:
-            context.abort(grpc.StatusCode.FAILED_PRECONDITION, 'There is no forecast for one of the metrics')
+
+        forecasts = predict_server_metrics(result, server, horizon, mode, self.art)
+        if len(forecasts) != 3:
+            context.abort(grpc.StatusCode.FAILED_PRECONDITION, 'Incomplete metrics for a forecast')
+        return ForecastPredict(
+            values_cpu=forecasts['cpu'],
+            values_ram=forecasts['ram'],
+            values_disk=forecasts['disk'],
+        )
+
 
 def serve():
     database_url = os.getenv('DATABASE_URL')
@@ -65,6 +78,7 @@ def serve():
     server.add_insecure_port("[::]:50051")
     server.start()
     server.wait_for_termination()
+
 
 if __name__ == "__main__":
     serve()

@@ -1,5 +1,5 @@
 import datetime as dt
-import math
+from urllib.parse import quote
 
 import dill
 import pandas as pd
@@ -7,99 +7,90 @@ import pandas as pd
 from services.monitoring.client import get_with_retry, url_servers
 
 
-now = dt.datetime.now(dt.timezone.utc)
-end = now.replace(hour=0, minute=0, second=0, microsecond=0)
-start = end - dt.timedelta(days=30)
-
-params = {
-    'step': '1d',
-    'agg': 'mean',
-    'from': start.isoformat(),
-    'to': end.isoformat()
-}
+HISTORY_DAYS = 30
+ONE_DAY = dt.timedelta(days=1)
 
 
-# --- Получение данных из dill ---
+def history_window():
+    end = dt.datetime.now(dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = end - dt.timedelta(days=HISTORY_DAYS)
+    return {'step': '1d', 'agg': 'mean', 'from': start.isoformat(), 'to': end.isoformat()}
+
+
 def get_art():
-    with open('capacity-forecast-v1.dill', 'rb') as f:
-            art = dill.load(f)
-    return art
+    with open('capacity-forecast-v1.dill', 'rb') as model_file:
+        return dill.load(model_file)
 
 
-# ---- Проверка метрик на сходство даты ---
-def check_metrics(metrics_response,server, params=params):
-            metrics = metrics_response.json()
-            if len(metrics['points']) == 30:
-                start = dt.datetime.fromisoformat(params['from'])
-                end = dt.datetime.fromisoformat(params['to'])
-                expected_last = end - dt.timedelta(days=1)
-                first_point = dt.datetime.fromisoformat(metrics['points'][0]['ts'])
-                last_point = dt.datetime.fromisoformat(metrics['points'][-1]['ts'])
-                if start == first_point and expected_last == last_point:
-                    for date in range(0, 29):
-                        if (dt.datetime.fromisoformat(metrics['points'][date+1]['ts']) - dt.datetime.fromisoformat(metrics['points'][date]['ts'])) != dt.timedelta(days=1):
-                            print(f'Error: {metrics["points"][date+1]["ts"]} - {metrics["points"][date]["ts"]}')
-                            return None
-                    return metrics
-                else:
-                        print(f'Error: Timestamps do not match the requested range for server {server["serverId"]}')
-                        return None
-            else:
-                print(f'Expected 30 data points, but got {len(metrics["points"])} for server {server["serverId"]}')
-                return None
-
-#---Проверяет и готовит признаки для модели ----
-def get_metrics_all(metrics,server,name):
-    for i in range(0, 30):
-        valuses_name = f'{name}Percent'
-        values = metrics['points'][i].get(valuses_name)
-        if (not isinstance(values, (int, float)) or isinstance(values, bool) or not math.isfinite(values) or not 0 <= values <= 100):
-            print(f'Error: Invalid {valuses_name} value {values} at index {i+1} for server {server["serverId"]}')
+def check_metrics(metrics_response, server, params=None):
+    if params is None:
+        params = history_window()
+    expected = dt.datetime.fromisoformat(params['from'])
+    try:
+        metrics = metrics_response.json()
+        points = metrics['points']
+        if not isinstance(points, list) or len(points) != HISTORY_DAYS:
             return None
+        for point in points:
+            if dt.datetime.fromisoformat(point['ts']) != expected:
+                return None
+            expected += ONE_DAY
+    except (ValueError, KeyError, TypeError):
+        return None
+    if expected == dt.datetime.fromisoformat(params['to']):
+        return metrics
+    return None
 
-    data = {}
-    data['metric']= name
-    for index, value in enumerate(metrics['points'], start=1):
-            data[f'd{index}'] = value[f"{name}Percent"]
-    return data
+
+def get_metrics_all(metrics, server, name):
+    """Модель ожидает название метрики и значения d1…d30 от старых к новым."""
+    points = metrics['points']
+    if len(points) != HISTORY_DAYS:
+        return None
+    features = {'metric': name}
+    for day, point in enumerate(points, start=1):
+        value = point.get(f'{name}Percent')
+        if type(value) not in (int, float) or not 0 <= value <= 100:
+            return None
+        features[f'd{day}'] = value
+    return features
 
 
-# ---- Построение прогнозирования ---
-def predict(data,art, horizon,mode):
-    meta = art['meta']
-    df = pd.DataFrame([data], columns=meta["features"])
-    predictions = art['models'][horizon][mode].predict(df)
-    return float(predictions[0])
+def predict(data, art, horizon, mode):
+    features = pd.DataFrame([data], columns=art['meta']['features'])
+    model = art['models'][horizon][mode]
+    return float(model.predict(features)[0])
 
-def predict_server_metrics(metrics,server,horizon,mode,art):
-    g={}
+
+def predict_server_metrics(metrics, server, horizon, mode, art):
+    forecasts = {}
     for name in ('cpu', 'ram', 'disk'):
-        data = get_metrics_all(metrics, server, name)
-        if data is not None:
-            g[name] = predict(data, art, horizon, mode)
-    return g
+        features = get_metrics_all(metrics, server, name)
+        if features is not None:
+            forecasts[name] = predict(features, art, horizon, mode)
+    return forecasts
+
 
 def get_server_history(server):
-        url_metrics = f'{url_servers}/{server["serverId"]}/metrics'
-        metrics_response = get_with_retry(url_metrics,params)
-        if metrics_response is not None:
-            result = check_metrics(metrics_response,server)
-            return result
+    params = history_window()
+    server_id = quote(server['serverId'], safe='')
+    response = get_with_retry(f'{url_servers}/{server_id}/metrics', params)
+    if response is None:
         return None
+    return check_metrics(response, server, params)
+
 
 def main():
-    art = get_art()
-    data={}
-    servers_response = get_with_retry(url_servers,None)
-    if servers_response is not None:
-        servers = servers_response.json()
-        for server in servers:
-            result = get_server_history(server=server)
-            if result is not None:
-                metrics = result
-                data[server["serverId"]] = predict_server_metrics(metrics=metrics,server=server,horizon='1m',mode='peak',art=art)
-if __name__ == "__main__":
+    model = get_art()
+    response = get_with_retry(url_servers, None)
+    if response is None:
+        return
+    for server in response.json():
+        metrics = get_server_history(server)
+        if metrics is not None:
+            forecast = predict_server_metrics(metrics, server, '1m', 'peak', model)
+            print(server['serverId'], forecast)
+
+
+if __name__ == '__main__':
     main()
-
-
-
