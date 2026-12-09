@@ -3,6 +3,7 @@ import os
 import re
 import sys
 import time
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
@@ -13,7 +14,7 @@ from urllib.request import Request, urlopen
 HORIZONS = ('1d', '1m', '6m', '1y')
 CHANNELS = ('email', 'push')
 METRICS = ('cpuPercent', 'ramPercent', 'diskPercent')
-SERVER_ID = re.compile(r'\bsrv-[a-zA-Z0-9]+\b')
+ALERT = re.compile(r'^(\S+) (cpu|ram|disk) (1d|1m):.*\[alert=([0-9a-f-]+)\]$')
 
 
 def load_environment():
@@ -68,7 +69,8 @@ def wait_for(check, description, timeout=180, interval=3):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
-            if result := check():
+            result = check()
+            if result is not None:
                 return result
         except (URLError, TimeoutError, ConnectionError):
             pass
@@ -76,18 +78,36 @@ def wait_for(check, description, timeout=180, interval=3):
     raise RuntimeError(f'Timed out waiting for {description}')
 
 
-def inbox_snapshot(notify, headers):
-    data = call('GET', f'{notify}/inbox', headers, params={'limit': 1000}, quiet=True)
-    messages = {}
-    counts = dict.fromkeys(CHANNELS, 0)
+def inbox_snapshot(notify, headers, since, server_ids):
+    data = call('GET', f'{notify}/inbox', headers, params={'since': since, 'limit': 1000}, quiet=True)
+    messages = defaultdict(Counter)
     for item in data['items']:
-        body = item.get('body') or ''
-        match = SERVER_ID.search(body)
-        if '[alert=' in body and match and item['channel'] in CHANNELS:
-            messages.setdefault(match[0], set()).add(item['channel'])
-            counts[item['channel']] += 1
-    print(f'GET {notify}/inbox → {counts}', flush=True)
-    return messages, counts
+        match = ALERT.fullmatch(item.get('body') or '')
+        channel = item.get('channel')
+        if match and channel in CHANNELS and match[1] in server_ids:
+            server, metric, horizon, event_id = match.groups()
+            messages[(server, metric, horizon)][(event_id, channel)] += 1
+    return messages
+
+
+def complete_alerts(messages, allowed):
+    completed = set()
+    for event, deliveries in messages.items():
+        if event not in allowed:
+            raise RuntimeError(f'Unexpected alert for {event}')
+        if len({event_id for event_id, _ in deliveries}) != 1 or any(count > 1 for count in deliveries.values()):
+            raise RuntimeError(f'Duplicate alert deliveries for {event}')
+        if {channel for _, channel in deliveries} == set(CHANNELS):
+            completed.add(event)
+    return completed
+
+
+def delivery_totals(messages):
+    totals = dict.fromkeys(CHANNELS, 0)
+    for deliveries in messages.values():
+        for (_, channel), count in deliveries.items():
+            totals[channel] += count
+    return totals
 
 
 def sample_candidates(server_ids, setting, preferred):
@@ -178,29 +198,43 @@ def main():
 
         thresholds = dict.fromkeys(METRICS, 80)
         expected = set()
+        allowed = set()
+        since = datetime.now(timezone.utc).isoformat()
         for sid in server_ids:
+            previous_thresholds = read(f'/servers/{sid}/thresholds', quiet=True)
             for horizon in ('1d', '1m'):
                 prediction = read(f'/servers/{sid}/forecasts', {'horizon': horizon}, quiet=True)
-                if prediction['status'] == 'ready' and any(prediction[metric] >= 80 for metric in METRICS):
-                    expected.add(sid)
+                if prediction['status'] != 'ready':
+                    continue
+                for metric in METRICS:
+                    if prediction[metric] >= thresholds[metric]:
+                        breach = (sid, metric.removesuffix('Percent'), horizon)
+                        allowed.add(breach)
+                        if prediction[metric] < previous_thresholds[metric]:
+                            expected.add(breach)
             call('PUT', f'{api}/v1/servers/{sid}/thresholds', headers, payload=thresholds)
-        result['expectedAlertServers'] = sorted(expected)
+        result['expectedAlertEvents'] = len(expected)
+        result['expectedAlertServers'] = sorted({server for server, _, _ in expected})
 
         def all_alerts():
-            messages, counts = inbox_snapshot(notify, notify_headers)
-            return (messages, counts) if all(messages.get(sid) == set(CHANNELS) for sid in expected) else None
+            messages = inbox_snapshot(notify, notify_headers, since, server_ids)
+            if expected <= complete_alerts(messages, allowed):
+                return messages
+            return None
 
-        messages, counts = wait_for(all_alerts, 'email and push alerts')
-        result['notifiedServers'] = sorted(messages)
-        assert set(messages) == expected, f'Unexpected alert servers: {sorted(set(messages) - expected)}'
-        result['notifications'] = counts
-        time.sleep(float(os.getenv('DEMO_ALERT_RECHECK_SECONDS', '18')))
-        _, next_counts = inbox_snapshot(notify, notify_headers)
-        result['notificationsAfterRecheck'] = next_counts
-        assert next_counts == counts, 'Notifications were duplicated in a later worker cycle'
+        messages = wait_for(all_alerts, 'email and push alerts')
+        result['notifiedServers'] = sorted({server for server, _, _ in complete_alerts(messages, allowed)})
+        result['notifications'] = delivery_totals(messages)
+        worker_interval = float(os.getenv('ALERT_INTERVAL_SECONDS', '15'))
+        recheck_seconds = float(os.getenv('DEMO_ALERT_RECHECK_SECONDS', worker_interval + 3))
+        time.sleep(recheck_seconds)
+        next_messages = inbox_snapshot(notify, notify_headers, since, server_ids)
+        if not expected <= complete_alerts(next_messages, allowed):
+            raise RuntimeError('Previously confirmed alert deliveries disappeared from the inbox')
+        result['notificationsAfterRecheck'] = delivery_totals(next_messages)
         result['ok'] = True
         return 0
-    except (AssertionError, KeyError, RuntimeError, ValueError, OSError) as error:
+    except (KeyError, RuntimeError, ValueError, OSError) as error:
         result['ok'] = False
         result['error'] = str(error)
         print(str(error), file=sys.stderr)

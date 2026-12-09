@@ -2,6 +2,7 @@ import json
 import os
 import unittest
 from contextlib import redirect_stderr
+from datetime import datetime
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -23,13 +24,17 @@ class DemoTests(unittest.TestCase):
         }, clear=True))
         self.enterContext(patch.object(demo, 'load_environment'))
         self.enterContext(patch.object(demo, 'call', side_effect=self.reply))
-        self.enterContext(patch.object(demo, 'inbox_snapshot', return_value=({}, {'email': 0, 'push': 0})))
         self.enterContext(patch.object(demo, 'wait_for', side_effect=self.check_immediately))
         self.enterContext(redirect_stderr(StringIO()))
+        self.forecast_cpu = 10
+        self.previous_threshold = 100
+        self.inbox = []
+        self.inbox_after_recheck = None
+        self.inbox_windows = []
 
     def check_immediately(self, check, description):
         result = check()
-        if not result:
+        if result is None:
             raise RuntimeError(f'Timed out waiting for {description}')
         return result
 
@@ -41,6 +46,11 @@ class DemoTests(unittest.TestCase):
             return {'accessToken': 'fixture-token'}
         if path == '/v1/servers':
             return [{'id': 'srv-101'}, {'id': 'srv-102'}]
+        if path == '/notify/inbox':
+            self.inbox_windows.append(datetime.fromisoformat(params['since']))
+            if len(self.inbox_windows) > 1 and self.inbox_after_recheck is not None:
+                return {'items': self.inbox_after_recheck}
+            return {'items': self.inbox}
         _, _, _, server, resource = path.split('/')
         if resource == 'current-state':
             return {'serverId': server, 'stale': server == 'srv-101'}
@@ -51,11 +61,13 @@ class DemoTests(unittest.TestCase):
             return {
                 'serverId': server, 'horizon': params['horizon'],
                 'status': 'ready' if server == 'srv-102' else 'pending',
-                **dict.fromkeys(demo.METRICS, 10),
+                'cpuPercent': self.forecast_cpu, 'ramPercent': 10, 'diskPercent': 10,
             }
-        if resource == 'thresholds' and method == 'PUT':
-            self.assertEqual(payload, dict.fromkeys(demo.METRICS, 80))
-            return payload
+        if resource == 'thresholds':
+            if method == 'PUT':
+                self.assertEqual(payload, dict.fromkeys(demo.METRICS, 80))
+                return payload
+            return dict.fromkeys(demo.METRICS, self.previous_threshold)
         raise AssertionError(f'Unexpected HTTP fixture call {method} {path}')
 
     def test_selects_samples_with_complete_data_from_catalog(self):
@@ -82,3 +94,37 @@ class DemoTests(unittest.TestCase):
         report = json.loads(self.report_path.read_text())
         self.assertFalse(report['ok'])
         self.assertIn('DEMO_HISTORY_SERVER server srv-000 is absent from the catalog', report['error'])
+
+    def prepare_deliveries(self):
+        self.forecast_cpu = 90
+        self.inbox = [
+            {'channel': channel, 'body': f'srv-102 cpu {horizon}: 90.00% >= 80.00% [alert={event_id}]'}
+            for horizon, event_id in (('1d', 'a1'), ('1m', 'a2'))
+            for channel in demo.CHANNELS
+        ]
+
+    def test_confirms_both_channels_for_each_new_breach(self):
+        self.prepare_deliveries()
+        self.inbox.append({'channel': 'email', 'body': 'srv-other cpu 1d: 95.00% >= 80.00% [alert=a3]'})
+        self.assertEqual(demo.main(), 0)
+        report = json.loads(self.report_path.read_text())
+        self.assertEqual(report['expectedAlertEvents'], 2)
+        self.assertEqual(report['notifiedServers'], ['srv-102'])
+        self.assertEqual(report['notificationsAfterRecheck'], {'email': 2, 'push': 2})
+        self.assertEqual(self.inbox_windows[0], self.inbox_windows[1])
+
+    def test_rejects_duplicate_delivery_in_later_cycle(self):
+        self.prepare_deliveries()
+        self.inbox_after_recheck = [*self.inbox, self.inbox[0]]
+        self.assertEqual(demo.main(), 1)
+        report = json.loads(self.report_path.read_text())
+        self.assertFalse(report['ok'])
+        self.assertIn('Duplicate alert deliveries', report['error'])
+
+    def test_existing_breaches_are_not_counted_as_new(self):
+        self.forecast_cpu = 90
+        self.previous_threshold = 80
+        self.assertEqual(demo.main(), 0)
+        report = json.loads(self.report_path.read_text())
+        self.assertEqual(report['expectedAlertEvents'], 0)
+        self.assertEqual(report['notifiedServers'], [])
