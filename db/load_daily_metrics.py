@@ -2,6 +2,7 @@ import logging
 import os
 import datetime as dt
 
+from db.catalog import fetch_catalog, register_servers
 from db.migrate import apply_migrations
 from services.common import database
 from services.monitoring.client import get_with_retry, url_servers
@@ -36,16 +37,17 @@ def main():
         raise RuntimeError('DATABASE_URL is required')
     with database() as conn:
         apply_migrations(conn)
-    servers = get_with_retry(URL=url_servers,params=None)
-    if servers is not None:
-        for server in servers.json():
-            history = get_year_history(server['serverId'])
-            if history is None:
-                print('History is None ')
-                continue
-            with database() as conn:
-                with conn.cursor() as cur:
-                    save_server_history(cursor=cur,server_id=server["serverId"],history=history)
+    catalog = fetch_catalog()
+    with database() as conn:
+        server_ids = register_servers(conn, catalog)
+    for server_id in server_ids:
+        history = get_year_history(server_id)
+        if history is None:
+            print('History is None ')
+            continue
+        with database() as conn:
+            with conn.cursor() as cur:
+                save_server_history(cursor=cur,server_id=server_id,history=history)
 
 if __name__ == "__main__":
     main()
