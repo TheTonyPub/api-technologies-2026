@@ -150,7 +150,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/InformationSystemInput"
+              $ref: "#/components/schemas/InformationSystemPatch"
       responses:
         "200":
           description: ИС обновлена
@@ -296,7 +296,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/ServerInput"
+              $ref: "#/components/schemas/ServerPatch"
       responses:
         "200":
           description: Сервер обновлён
@@ -656,8 +656,19 @@ components:
           minLength: 1
           maxLength: 200
         description:
-          type: string
+          type: [string, "null"]
           maxLength: 1000
+
+    InformationSystemPatch:
+      type: object
+      anyOf:
+        - required: [name]
+        - required: [description]
+      properties:
+        name:
+          $ref: "#/components/schemas/InformationSystemInput/properties/name"
+        description:
+          $ref: "#/components/schemas/InformationSystemInput/properties/description"
 
     InformationSystem:
       allOf:
@@ -696,7 +707,19 @@ components:
           maxLength: 255
         isId:
           type: string
+          minLength: 1
           description: Идентификатор ИС, которой принадлежит сервер
+
+    ServerPatch:
+      type: object
+      anyOf:
+        - required: [hostname]
+        - required: [isId]
+      properties:
+        hostname:
+          $ref: "#/components/schemas/ServerInput/properties/hostname"
+        isId:
+          $ref: "#/components/schemas/ServerInput/properties/isId"
 
     Server:
       allOf:

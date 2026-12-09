@@ -5,7 +5,7 @@ import json
 import os
 import secrets
 from datetime import datetime, timedelta
-from typing import Literal
+from typing import Annotated, Literal, TypedDict
 from uuid import uuid4
 
 import jwt
@@ -65,6 +65,16 @@ class SystemInput(BaseModel):
 class ServerInput(BaseModel):
     hostname: str = Field(min_length=1, max_length=255)
     isId: str = Field(min_length=1)
+
+
+class SystemPatch(TypedDict, total=False):
+    name: Annotated[str, Field(min_length=1, max_length=200)]
+    description: Annotated[str | None, Field(max_length=1000)]
+
+
+class ServerPatch(TypedDict, total=False):
+    hostname: Annotated[str, Field(min_length=1, max_length=255)]
+    isId: Annotated[str, Field(min_length=1)]
 
 
 class Thresholds(BaseModel):
@@ -159,18 +169,21 @@ def read_system(isId: str):
 
 
 @api.patch('/information-systems/{isId}')
-def update_system(isId: str, body: SystemInput):
+def update_system(isId: str, body: SystemPatch):
+    if not body:
+        fail(400, 'validation_error', 'At least one information system field is required')
     with database() as conn:
-        get_system(conn, isId)
-        if 'description' not in body.model_fields_set:
-            return conn.execute(
-                'UPDATE information_systems SET name = %s WHERE id = %s RETURNING *',
-                (body.name, isId),
-            ).fetchone()
-        return conn.execute(
-            'UPDATE information_systems SET name = %s, description = %s WHERE id = %s RETURNING *',
-            (body.name, body.description, isId),
+        row = conn.execute(
+            '''
+            UPDATE information_systems SET name = COALESCE(%s, name),
+                description = CASE WHEN %s THEN %s ELSE description END
+            WHERE id = %s RETURNING *
+            ''',
+            (body.get('name'), 'description' in body, body.get('description'), isId),
         ).fetchone()
+        if row is None:
+            fail(404, 'not_found', 'Information system not found')
+        return row
 
 
 @api.delete('/information-systems/{isId}', status_code=204)
@@ -216,14 +229,22 @@ def read_server(serverId: str):
 
 
 @api.patch('/servers/{serverId}')
-def update_server(serverId: str, body: ServerInput):
+def update_server(serverId: str, body: ServerPatch):
+    if not body:
+        fail(400, 'validation_error', 'At least one server field is required')
     with database() as conn:
-        get_server(conn, serverId)
-        get_system(conn, body.isId)
-        return conn.execute(
-            f'UPDATE servers SET hostname = %s, is_id = %s WHERE id = %s AND deleted_at IS NULL RETURNING {SERVER_FIELDS}',
-            (body.hostname, body.isId, serverId),
+        if 'isId' in body:
+            get_system(conn, body['isId'])
+        row = conn.execute(
+            f'''
+            UPDATE servers SET hostname = COALESCE(%s, hostname), is_id = COALESCE(%s, is_id)
+            WHERE id = %s AND deleted_at IS NULL RETURNING {SERVER_FIELDS}
+            ''',
+            (body.get('hostname'), body.get('isId'), serverId),
         ).fetchone()
+        if row is None:
+            fail(404, 'not_found', 'Server not found')
+        return row
 
 
 @api.delete('/servers/{serverId}', status_code=204)
