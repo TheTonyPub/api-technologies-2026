@@ -1,4 +1,4 @@
-from forecast_prototype import get_with_retry,url_servers
+from services.monitoring.client import get_with_retry, url_servers
 import os, psycopg, datetime as dt
 
 def save_daily_metric(cursor,server_id,point):

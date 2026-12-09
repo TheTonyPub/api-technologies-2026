@@ -17,7 +17,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from service_common import database, redis_client, utc_now
+from services.common import database, redis_client, utc_now
 
 
 app = FastAPI(title='CapacityForecast API')

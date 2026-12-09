@@ -7,9 +7,9 @@ from datetime import timedelta
 import grpc
 import psycopg
 
-from forecast_pb2 import RequestPredict
-from forecast_pb2_grpc import ForecastServiceStub
-from service_common import HORIZONS, database, heartbeat, utc_now
+from contracts.forecast.forecast_pb2 import RequestPredict
+from contracts.forecast.forecast_pb2_grpc import ForecastServiceStub
+from services.common import HORIZONS, database, heartbeat, utc_now
 
 
 log = logging.getLogger(__name__)

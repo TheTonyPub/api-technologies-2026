@@ -5,8 +5,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
-from forecast_prototype import get_with_retry, url_servers
-from service_common import heartbeat
+from services.monitoring.client import get_with_retry, url_servers
+from services.common import heartbeat
 
 
 log = logging.getLogger(__name__)

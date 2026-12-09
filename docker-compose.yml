@@ -82,7 +82,7 @@ services:
   history-loader:
     <<: *app-image
     build: .
-    command: [python, load_daily_metrics.py]
+    command: [python, -m, db.load_daily_metrics]
     environment:
       <<: [*db-client-environment, *monitoring-environment]
     depends_on:
@@ -92,7 +92,7 @@ services:
 
   collector:
     <<: *app-image
-    command: [uvicorn, metrics_collector:app, --host, 0.0.0.0, --port, '8081']
+    command: [uvicorn, services.metrics.collector:app, --host, 0.0.0.0, --port, '8081']
     environment:
       AGENT_API_KEY: ${AGENT_API_KEY:?Set AGENT_API_KEY in .env}
     ports:
@@ -108,7 +108,7 @@ services:
 
   metrics-consumer:
     <<: *app-image
-    command: [python, metrics_consumer.py]
+    command: [python, -m, services.metrics.consumer]
     environment: *db-client-environment
     depends_on:
       kafka:
@@ -122,7 +122,7 @@ services:
 
   monitoring-agent:
     <<: *app-image
-    command: [python, monitoring_agent.py]
+    command: [python, -m, services.monitoring.agent]
     environment:
       <<: *monitoring-environment
       AGENT_API_KEY: ${AGENT_API_KEY:?Set AGENT_API_KEY in .env}
@@ -137,7 +137,7 @@ services:
 
   forecast-service:
     <<: *app-image
-    command: [python, forecast_server.py]
+    command: [python, -m, services.forecast.server]
     environment: *db-client-environment
     depends_on:
       timescaledb:
@@ -162,7 +162,7 @@ services:
 
   forecast-worker:
     <<: *app-image
-    command: [python, forecast_worker.py]
+    command: [python, -m, services.forecast.worker]
     environment:
       <<: *db-client-environment
       FORECAST_INTERVAL_SECONDS: ${FORECAST_INTERVAL_SECONDS:-60}
@@ -174,7 +174,7 @@ services:
 
   api:
     <<: *app-image
-    command: [uvicorn, api_service:app, --host, 0.0.0.0, --port, '8080']
+    command: [uvicorn, services.api:app, --host, 0.0.0.0, --port, '8080']
     environment:
       <<: *db-client-environment
       API_LOGIN_EMAIL: ${API_LOGIN_EMAIL:-engineer@example.com}
@@ -195,7 +195,7 @@ services:
 
   alert-worker:
     <<: *app-image
-    command: [python, alert_worker.py]
+    command: [python, -m, services.alerts]
     environment:
       <<: [*db-client-environment, *monitoring-environment]
       NOTIFY_URL: ${NOTIFY_URL:-https://api.external-services.dataprosvet.ru/notify}

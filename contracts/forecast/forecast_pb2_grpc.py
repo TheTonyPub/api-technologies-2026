@@ -3,7 +3,7 @@
 import grpc
 import warnings
 
-import forecast_pb2 as forecast__pb2
+from contracts.forecast import forecast_pb2 as contracts_dot_forecast_dot_forecast__pb2
 
 GRPC_GENERATED_VERSION = '1.85.3'
 GRPC_VERSION = grpc.__version__
@@ -18,7 +18,7 @@ except ImportError:
 if _version_not_supported:
     raise RuntimeError(
         f'The grpc package installed is at version {GRPC_VERSION},'
-        + ' but the generated code in forecast_pb2_grpc.py depends on'
+        + ' but the generated code in contracts/forecast/forecast_pb2_grpc.py depends on'
         + f' grpcio>={GRPC_GENERATED_VERSION}.'
         + f' Please upgrade your grpc module to grpcio>={GRPC_GENERATED_VERSION}'
         + f' or downgrade your generated code using grpcio-tools<={GRPC_VERSION}.'
@@ -36,8 +36,8 @@ class ForecastServiceStub:
         """
         self.Request = channel.unary_unary(
                 '/ForecastService/Request',
-                request_serializer=forecast__pb2.RequestPredict.SerializeToString,
-                response_deserializer=forecast__pb2.ForecastPredict.FromString,
+                request_serializer=contracts_dot_forecast_dot_forecast__pb2.RequestPredict.SerializeToString,
+                response_deserializer=contracts_dot_forecast_dot_forecast__pb2.ForecastPredict.FromString,
                 _registered_method=True)
 
 
@@ -55,8 +55,8 @@ def add_ForecastServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
             'Request': grpc.unary_unary_rpc_method_handler(
                     servicer.Request,
-                    request_deserializer=forecast__pb2.RequestPredict.FromString,
-                    response_serializer=forecast__pb2.ForecastPredict.SerializeToString,
+                    request_deserializer=contracts_dot_forecast_dot_forecast__pb2.RequestPredict.FromString,
+                    response_serializer=contracts_dot_forecast_dot_forecast__pb2.ForecastPredict.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
@@ -84,8 +84,8 @@ class ForecastService:
             request,
             target,
             '/ForecastService/Request',
-            forecast__pb2.RequestPredict.SerializeToString,
-            forecast__pb2.ForecastPredict.FromString,
+            contracts_dot_forecast_dot_forecast__pb2.RequestPredict.SerializeToString,
+            contracts_dot_forecast_dot_forecast__pb2.ForecastPredict.FromString,
             options,
             channel_credentials,
             insecure,

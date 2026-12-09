@@ -4,7 +4,7 @@ from datetime import datetime
 
 from confluent_kafka import Consumer, KafkaError, KafkaException
 
-from service_common import database, heartbeat, kafka_address, kafka_topic, redis_client
+from services.common import database, heartbeat, kafka_address, kafka_topic, redis_client
 
 
 log = logging.getLogger(__name__)

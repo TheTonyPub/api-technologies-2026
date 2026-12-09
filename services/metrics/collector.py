@@ -7,7 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import AwareDatetime, BaseModel, Field, field_validator
 
-from service_common import kafka_address, kafka_topic, utc_now
+from services.common import kafka_address, kafka_topic, utc_now
 
 
 app = FastAPI(title='Metrics Collector')

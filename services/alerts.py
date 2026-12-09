@@ -8,7 +8,7 @@ from uuid import uuid4
 import psycopg
 import requests
 
-from service_common import database, heartbeat, utc_now
+from services.common import database, heartbeat, utc_now
 
 
 log = logging.getLogger(__name__)

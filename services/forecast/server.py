@@ -1,11 +1,12 @@
 import datetime as dt
 import os
-import grpc,forecast_pb2_grpc
+import grpc
 import psycopg
 from concurrent import futures
-from forecast_pb2 import ForecastPredict
-from forecast_pb2_grpc import ForecastServiceServicer
-from forecast_prototype import get_art,predict_server_metrics
+from contracts.forecast.forecast_pb2 import ForecastPredict
+from contracts.forecast import forecast_pb2_grpc
+from contracts.forecast.forecast_pb2_grpc import ForecastServiceServicer
+from services.forecast.prototype import get_art, predict_server_metrics
 
 def read_daily_history(cursor, server_id, start_day, end_day):
     query = (
