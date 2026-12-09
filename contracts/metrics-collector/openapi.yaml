@@ -88,7 +88,7 @@ components:
       type: apiKey
       in: header
       name: X-Agent-Api-Key
-      description: Статический ключ, выданный агенту при регистрации сервера в основном API
+      description: Общий ключ агента и Collector. Оба сервиса получают его из переменной окружения AGENT_API_KEY.
 
   schemas:
     Error:
@@ -112,6 +112,9 @@ components:
       properties:
         serverId:
           type: string
+          minLength: 1
+          maxLength: 255
+          pattern: '^[^\u0000]*[^\s\u0000][^\u0000]*$'
           description: Идентификатор сервера, зарегистрированного в основном API
         timestamp:
           type: string

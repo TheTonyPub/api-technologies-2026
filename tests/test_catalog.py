@@ -22,10 +22,18 @@ class CatalogTests(unittest.TestCase):
         ])
 
     def test_unavailable_or_invalid_inventory_raises(self):
-        for result in (None, Mock(**{'json.return_value': {}}), Mock(**{'json.return_value': []})):
+        for result in (None, Mock(**{'json.return_value': {}}), Mock(**{'json.return_value': [None]})):
             with self.subTest(result=result), patch.object(catalog, 'get_with_retry', return_value=result):
                 with self.assertRaises(RuntimeError):
                     catalog.fetch_catalog()
+
+    def test_empty_inventory_allows_startup(self):
+        response = Mock(**{'json.return_value': []})
+        with patch.object(catalog, 'get_with_retry', return_value=response):
+            self.assertEqual(catalog.fetch_catalog(), [])
+        connection = MagicMock()
+        self.assertEqual(catalog.register_servers(connection, []), [])
+        connection.cursor.assert_not_called()
 
     def test_conflicts_keep_operator_data_and_deleted_servers_are_excluded(self):
         connection = MagicMock()

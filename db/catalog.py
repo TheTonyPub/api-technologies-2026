@@ -43,12 +43,14 @@ def fetch_catalog():
             hostname if valid_text(hostname) else server_id,
             system_id if valid_text(system_id) else DEFAULT_SYSTEM,
         ))
-    if not servers:
+    if records and not servers:
         raise RuntimeError('Monitoring API server catalog contains no usable servers')
     return sorted(servers.values(), key=lambda server: server.id)
 
 
 def register_servers(connection, servers):
+    if not servers:
+        return []
     system_ids = sorted({server.system_id for server in servers})
     with connection.cursor() as cursor:
         cursor.executemany('''
