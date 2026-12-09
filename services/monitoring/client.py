@@ -1,58 +1,60 @@
+import logging
 import os
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 import requests
 from dotenv import load_dotenv
 
 load_dotenv()
 
-headers = {
-    'X-API-Key': os.getenv('API_KEY'),
-}
-
-mock_scenario = os.getenv('MOCK_SCENARIO')
-if mock_scenario is not None:
-     headers['X-MOCK-SCENARIO'] = mock_scenario
-
+log = logging.getLogger(__name__)
 monitoring_url = os.getenv('MONITORING_URL') or 'https://api.external-services.dataprosvet.ru/monitoring'
 url_servers = monitoring_url.rstrip('/') + '/v1/servers'
+BACKOFF = (5, 10)
+RETRYABLE_STATUSES = {429, 502, 503, 504}
 
-backoff = {'1': 5, '2' : 10, '3': 0}
 
-# ---Работа с сетью---
-def get_with_retry(URL,params):
-    for attempt in range(1,len(backoff)+1):
+def monitoring_headers():
+    headers = {'X-API-Key': os.getenv('API_KEY')}
+    if scenario := os.getenv('MOCK_SCENARIO'):
+        headers['X-Mock-Scenario'] = scenario
+    return headers
+
+
+def retry_delay(value, default):
+    if not value:
+        return default
+    try:
+        seconds = int(value)
+        return seconds if seconds >= 0 else default
+    except ValueError:
         try:
-            response=requests.get(URL, headers=headers, timeout=5, params=params)
-        except requests.exceptions.Timeout as err:
-            print(f'URL: {URL} Error: {err} attempt: {attempt}')
-            if attempt == len(backoff):
-                break
-            time.sleep(backoff[str(attempt)])
-            continue
+            retry_at = parsedate_to_datetime(value)
+            if retry_at.tzinfo is not None:
+                return max(0, (retry_at - datetime.now(timezone.utc)).total_seconds())
+        except (ValueError, TypeError, OverflowError):
+            pass
+        return default
 
-        except requests.exceptions.ConnectionError as err:
-            print(f'URL {URL} Error: {err} attempt: {attempt}')
-            if attempt == (len(backoff)):
-                break
-            time.sleep(backoff[str(attempt)])
-            continue
 
-        if response.status_code == 200:
-            return response
-
-        elif response.status_code == 429 or response.status_code == 503:
-            print(f'URL: {URL} Error: {response.status_code} attempt: {attempt}')
-            if attempt == len(backoff):
-                return None
-            else:
-                try:
-                    timeout = int(response.headers.get('Retry-After'))
-                    if timeout < 0:
-                         timeout = backoff[str(attempt)]
-                except (ValueError, TypeError):
-                    timeout = backoff[str(attempt)]
-                time.sleep(int(timeout))
+def get_with_retry(URL, params):
+    headers = monitoring_headers()
+    for attempt, delay in enumerate((*BACKOFF, None), start=1):
+        try:
+            response = requests.get(URL, headers=headers, timeout=5, params=params)
+        except (requests.Timeout, requests.ConnectionError) as error:
+            log.warning('Monitoring request failed for %s (attempt %s): %s', URL, attempt, error)
         else:
-            print(f'URL: {URL} Error: {response.status_code} attempt: {attempt}')
-            return None
+            if response.status_code == 200:
+                return response
+            log.warning('Monitoring returned HTTP %s for %s (attempt %s)', response.status_code, URL, attempt)
+            if response.status_code not in RETRYABLE_STATUSES:
+                return None
+            if delay is not None:
+                delay = retry_delay(response.headers.get('Retry-After'), delay)
+        if delay is None or delay > 60:
+            break
+        time.sleep(delay)
+    return None
