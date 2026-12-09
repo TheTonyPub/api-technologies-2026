@@ -10,9 +10,10 @@ from uuid import uuid4
 
 import jwt
 import psycopg
-from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import AwareDatetime, BaseModel, Field
 from redis.exceptions import RedisError
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -24,6 +25,7 @@ app = FastAPI(title='CapacityForecast API')
 cache = redis_client()
 token_secret = os.getenv('JWT_SECRET') or secrets.token_urlsafe(48)
 token_lifetime = 3600
+bearer_auth = HTTPBearer(scheme_name='bearerAuth', bearerFormat='JWT', auto_error=False)
 
 
 def fail(status, code, message):
@@ -78,9 +80,9 @@ class ServerPatch(TypedDict, total=False):
 
 
 class Thresholds(BaseModel):
-    cpuPercent: float = Field(ge=1, le=100, allow_inf_nan=False)
-    ramPercent: float = Field(ge=1, le=100, allow_inf_nan=False)
-    diskPercent: float = Field(ge=1, le=100, allow_inf_nan=False)
+    cpuPercent: float = Field(ge=1, le=100, strict=True, allow_inf_nan=False)
+    ramPercent: float = Field(ge=1, le=100, strict=True, allow_inf_nan=False)
+    diskPercent: float = Field(ge=1, le=100, strict=True, allow_inf_nan=False)
 
 
 @app.get('/health')
@@ -110,12 +112,11 @@ def login(body: Login):
     return {'accessToken': token, 'tokenType': 'Bearer', 'expiresInSeconds': token_lifetime}
 
 
-def authenticate(authorization: str = Header(default='')):
-    prefix, _, token = authorization.partition(' ')
-    if prefix.lower() != 'bearer' or not token:
+def authenticate(credentials: HTTPAuthorizationCredentials | None = Depends(bearer_auth)):
+    if credentials is None:
         fail(401, 'unauthorized', 'Bearer token is required')
     try:
-        jwt.decode(token, token_secret, algorithms=['HS256'], options={'require': ['sub', 'exp']})
+        jwt.decode(credentials.credentials, token_secret, algorithms=['HS256'], options={'require': ['sub', 'exp']})
     except jwt.InvalidTokenError:
         fail(401, 'unauthorized', 'Invalid or expired token')
 
@@ -329,27 +330,33 @@ def history_query(resolution, server_id, start, end):
     if resolution == 'hourly':
         return (
             '''
-            SELECT time_bucket('1 hour', measured_at) AS timestamp, avg(cpu_percent) AS cpu_percent,
+            SELECT GREATEST(date_trunc('hour', measured_at, 'UTC'), %s) AS timestamp,
+                avg(cpu_percent) AS cpu_percent,
                 avg(ram_percent) AS ram_percent, avg(disk_percent) AS disk_percent
             FROM server_live_metrics WHERE server_id = %s AND measured_at >= %s AND measured_at < %s
             GROUP BY 1
-            ''', args,
+            ''', (start, *args),
         )
     return (
         '''
-        SELECT day::timestamp AT TIME ZONE 'UTC' AS timestamp, cpu_percent, ram_percent, disk_percent
-        FROM server_daily_metrics WHERE server_id = %s
+        WITH full_days AS (
+            SELECT day::timestamp AT TIME ZONE 'UTC' AS timestamp, cpu_percent, ram_percent, disk_percent
+            FROM server_daily_metrics
+            WHERE server_id = %s
+              AND (day::timestamp AT TIME ZONE 'UTC') >= %s
+              AND ((day + 1)::timestamp AT TIME ZONE 'UTC') <= %s
+        )
+        SELECT timestamp, cpu_percent, ram_percent, disk_percent FROM full_days
         UNION ALL
-        SELECT time_bucket('1 day', measured_at) AS timestamp, avg(cpu_percent),
+        SELECT GREATEST(date_trunc('day', measured_at, 'UTC'), %s) AS timestamp, avg(cpu_percent),
             avg(ram_percent), avg(disk_percent)
         FROM server_live_metrics AS live
         WHERE server_id = %s AND measured_at >= %s AND measured_at < %s
           AND NOT EXISTS (
-              SELECT 1 FROM server_daily_metrics AS daily WHERE daily.server_id = live.server_id
-                 AND daily.day = (live.measured_at AT TIME ZONE 'UTC')::date
+              SELECT 1 FROM full_days WHERE timestamp = date_trunc('day', live.measured_at, 'UTC')
           )
         GROUP BY 1
-        ''', (server_id, *args),
+        ''', (*args, start, *args),
     )
 
 
@@ -386,10 +393,9 @@ def metrics(
         get_server(conn, serverId)
         rows = conn.execute(
             f'''
-            SELECT * FROM ({query}) AS points WHERE timestamp >= %s AND timestamp < %s
-              AND (%s::timestamptz IS NULL OR timestamp > %s)
+            SELECT * FROM ({query}) AS points WHERE (%s::timestamptz IS NULL OR timestamp > %s)
             ORDER BY timestamp LIMIT %s
-            ''', (*args, start, end, last, last, limit + 1),
+            ''', (*args, last, last, limit + 1),
         ).fetchall()
     result = {
         'serverId': serverId, 'resolution': resolution,
@@ -424,10 +430,10 @@ def summary(isId: str):
             '''
             SELECT count(DISTINCT s.id) AS "serverCount",
                 count(DISTINCT s.id) FILTER (WHERE f.horizon = '1d' AND
-                  (f.cpu_percent >= t.cpu_percent OR f.ram_percent >= t.ram_percent OR f.disk_percent >= t.disk_percent))
+                  (f.cpu_percent >= COALESCE(t.cpu_percent, 100) OR f.ram_percent >= COALESCE(t.ram_percent, 100) OR f.disk_percent >= COALESCE(t.disk_percent, 100)))
                   AS "serversOverThreshold1d",
                 count(DISTINCT s.id) FILTER (WHERE f.horizon = '1m' AND
-                  (f.cpu_percent >= t.cpu_percent OR f.ram_percent >= t.ram_percent OR f.disk_percent >= t.disk_percent))
+                  (f.cpu_percent >= COALESCE(t.cpu_percent, 100) OR f.ram_percent >= COALESCE(t.ram_percent, 100) OR f.disk_percent >= COALESCE(t.disk_percent, 100)))
                   AS "serversOverThreshold1m"
             FROM servers s
             LEFT JOIN server_forecasts f ON f.server_id = s.id AND f.mode = 'peak'

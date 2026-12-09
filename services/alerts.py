@@ -24,11 +24,11 @@ def breached_thresholds(conn):
         SELECT f.server_id, f.horizon, m.metric, m.forecast, m.threshold
         FROM server_forecasts f
         JOIN servers s ON s.id = f.server_id AND s.deleted_at IS NULL
-        JOIN server_thresholds t ON t.server_id = f.server_id
+        LEFT JOIN server_thresholds t ON t.server_id = f.server_id
         CROSS JOIN LATERAL (VALUES
-            ('cpu', f.cpu_percent, t.cpu_percent),
-            ('ram', f.ram_percent, t.ram_percent),
-            ('disk', f.disk_percent, t.disk_percent)
+            ('cpu', f.cpu_percent, COALESCE(t.cpu_percent, 100)),
+            ('ram', f.ram_percent, COALESCE(t.ram_percent, 100)),
+            ('disk', f.disk_percent, COALESCE(t.disk_percent, 100))
         ) AS m(metric, forecast, threshold)
         WHERE f.mode = 'peak' AND f.horizon IN ('1d', '1m') AND m.forecast >= m.threshold
         ''',
