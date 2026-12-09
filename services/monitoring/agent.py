@@ -8,7 +8,7 @@ import requests
 
 from services.common import heartbeat
 from services.metrics.schema import MetricSample
-from services.monitoring.client import get_with_retry, url_servers
+from services.monitoring.client import RETRYABLE_STATUSES, get_with_retry, retry_delay, url_servers
 
 
 log = logging.getLogger(__name__)
@@ -36,22 +36,37 @@ def send_sample(server_id):
         log.warning('Invalid monitoring response for %s', server_id)
         return False
 
+    return post_sample(sample)
+
+
+def post_sample(sample):
+    server_id = sample['serverId']
     agent_key = os.getenv('AGENT_API_KEY')
     if not agent_key:
         log.warning('AGENT_API_KEY is missing, unable to send the sample for %s', server_id)
         return False
-    try:
-        reply = requests.post(
-            os.getenv('COLLECTOR_URL', 'http://collector:8081/v1/metrics'),
-            headers={'X-Agent-Api-Key': agent_key},
-            json=sample,
-            timeout=7,
-        )
-        if reply.status_code == 202:
-            return True
-        log.warning('Collector returned %s for %s', reply.status_code, server_id)
-    except requests.RequestException as error:
-        log.warning('Collector request failed for %s: %s', server_id, error)
+
+    collector_url = os.getenv('COLLECTOR_URL', 'http://collector:8081/v1/metrics')
+    headers = {'X-Agent-Api-Key': agent_key}
+    # Keep the original server ID and timestamp so the consumer can deduplicate retries.
+    for delay in (1, None):
+        try:
+            reply = requests.post(collector_url, headers=headers, json=sample, timeout=7)
+        except requests.RequestException as error:
+            log.warning('Collector request failed for %s: %s', server_id, type(error).__name__)
+            if not isinstance(error, (requests.Timeout, requests.ConnectionError)):
+                return False
+        else:
+            if reply.status_code == 202:
+                return True
+            log.warning('Collector returned %s for %s', reply.status_code, server_id)
+            if reply.status_code not in RETRYABLE_STATUSES:
+                return False
+            if delay is not None:
+                delay = retry_delay(reply.headers.get('Retry-After'), delay)
+        if delay is None or delay > 5:
+            break
+        time.sleep(delay)
     return False
 
 
