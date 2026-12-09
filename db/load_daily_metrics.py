@@ -1,5 +1,10 @@
+import logging
+import os
+import datetime as dt
+
+from db.migrate import apply_migrations
+from services.common import database
 from services.monitoring.client import get_with_retry, url_servers
-import os, psycopg, datetime as dt
 
 def save_daily_metric(cursor,server_id,point):
     ts = point['ts']
@@ -26,10 +31,11 @@ def get_year_history(server_id):
 
 
 def main():
-    url_database = os.getenv('DATABASE_URL')
-    if url_database is None:
-        print('URL for databese is Not Found')
-        return None
+    logging.basicConfig(level=logging.INFO)
+    if not os.getenv('DATABASE_URL'):
+        raise RuntimeError('DATABASE_URL is required')
+    with database() as conn:
+        apply_migrations(conn)
     servers = get_with_retry(URL=url_servers,params=None)
     if servers is not None:
         for server in servers.json():
@@ -37,7 +43,7 @@ def main():
             if history is None:
                 print('History is None ')
                 continue
-            with psycopg.connect(url_database) as conn:
+            with database() as conn:
                 with conn.cursor() as cur:
                     save_server_history(cursor=cur,server_id=server["serverId"],history=history)
 
