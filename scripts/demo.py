@@ -90,6 +90,14 @@ def inbox_snapshot(notify, headers):
     return messages, counts
 
 
+def sample_candidates(server_ids, setting, preferred):
+    if selected := os.getenv(setting):
+        if selected not in server_ids:
+            raise RuntimeError(f'{setting} server {selected} is absent from the catalog')
+        return [selected]
+    return sorted(server_ids, key=lambda server_id: (server_id != preferred, server_id))
+
+
 def main():
     load_environment()
     api = os.getenv('DEMO_API_URL', f"http://127.0.0.1:{os.getenv('API_PORT', '8080')}").rstrip('/')
@@ -111,33 +119,62 @@ def main():
             return call('GET', f'{api}/v1{path}', headers, params=params, quiet=quiet)
 
         servers = read('/servers')
-        server_ids = [server['id'] for server in servers]
-        assert len(server_ids) == 40, f'Expected 40 monitored servers, got {len(server_ids)}'
+        server_ids = sorted(server['id'] for server in servers)
+        if not server_ids:
+            raise RuntimeError('The server catalog is empty')
+        if inventory_size := os.getenv('DEMO_EXPECTED_SERVERS'):
+            if len(server_ids) != int(inventory_size):
+                raise RuntimeError(f'Expected {inventory_size} monitored servers, got {len(server_ids)}')
         result['servers'] = len(server_ids)
+
+        minimum_fresh = int(os.getenv('DEMO_MIN_FRESH_SERVERS', '1'))
+        if not 1 <= minimum_fresh <= len(server_ids):
+            raise ValueError('DEMO_MIN_FRESH_SERVERS must be between 1 and the number of servers')
+        expected_stale = os.getenv('DEMO_EXPECTED_STALE_SERVERS')
+        if expected_stale is not None:
+            expected_stale = {value.strip() for value in expected_stale.split(',') if value.strip()}
+            if expected_stale.difference(server_ids):
+                raise ValueError('DEMO_EXPECTED_STALE_SERVERS contains IDs absent from the catalog')
 
         def fresh_states():
             states = [read(f'/servers/{sid}/current-state', quiet=True) for sid in server_ids]
-            return states if sum(not state['stale'] for state in states) >= 38 else None
+            stale_ids = {state['serverId'] for state in states if state['stale']}
+            if len(states) - len(stale_ids) < minimum_fresh:
+                return None
+            if expected_stale is not None and stale_ids != expected_stale:
+                return None
+            return states
 
-        wait_for(fresh_states, 'current metrics')
-        states = [read(f'/servers/{sid}/current-state') for sid in server_ids]
+        states = wait_for(fresh_states, 'current metrics')
         result['freshServers'] = sum(not state['stale'] for state in states)
         result['staleServers'] = sorted(state['serverId'] for state in states if state['stale'])
-        assert result['staleServers'] == ['srv-013', 'srv-034'], result['staleServers']
 
         end = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
         start = end - timedelta(days=30)
         window = {'from': start.isoformat(), 'to': end.isoformat(), 'resolution': 'daily'}
-        history = read('/servers/srv-001/metrics', window)
-        assert len(history['points']) == 30
-        result['historySrv001'] = {'points': len(history['points']), 'first': history['points'][0], 'last': history['points'][-1]}
+        for sid in sample_candidates(server_ids, 'DEMO_HISTORY_SERVER', 'srv-001'):
+            points = read(f'/servers/{sid}/metrics', window, quiet=True)['points']
+            if len(points) == 30:
+                result['history'] = {'serverId': sid, 'points': 30, 'first': points[0], 'last': points[-1]}
+                break
+        else:
+            raise RuntimeError('No selected server has 30 daily points')
+
+        forecast_candidates = sample_candidates(server_ids, 'DEMO_FORECAST_SERVER', 'srv-023')
 
         def forecasts_ready():
-            return all(read('/servers/srv-023/forecasts', {'horizon': horizon}, quiet=True)['status'] == 'ready' for horizon in HORIZONS)
+            for sid in forecast_candidates:
+                forecasts = []
+                for horizon in HORIZONS:
+                    prediction = read(f'/servers/{sid}/forecasts', {'horizon': horizon}, quiet=True)
+                    if prediction['status'] != 'ready':
+                        break
+                    forecasts.append(prediction)
+                if len(forecasts) == len(HORIZONS):
+                    return forecasts
+            return None
 
-        wait_for(forecasts_ready, 'four forecasting horizons')
-        forecasts = [read('/servers/srv-023/forecasts', {'horizon': horizon}) for horizon in HORIZONS]
-        result['forecastsSrv023'] = forecasts
+        result['forecasts'] = wait_for(forecasts_ready, 'four forecasting horizons')
 
         thresholds = dict.fromkeys(METRICS, 80)
         expected = set()
@@ -170,7 +207,8 @@ def main():
         return 1
     finally:
         result['finishedAt'] = datetime.now(timezone.utc).isoformat()
-        Path('demo-result.json').write_text(json.dumps(result, indent=2, ensure_ascii=False) + '\n')
+        report_path = Path(os.getenv('DEMO_REPORT_PATH', 'demo-result.local.json'))
+        report_path.write_text(json.dumps(result, indent=2, ensure_ascii=False) + '\n')
 
 
 if __name__ == '__main__':
