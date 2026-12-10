@@ -42,6 +42,11 @@ class DemoTests(unittest.TestCase):
             'API_LOGIN_PASSWORD': 'fixture-password',
             'DEMO_REPORT_PATH': str(self.report_path),
             'DEMO_ALERT_RECHECK_SECONDS': '0',
+            'DEMO_EXPECTED_SERVERS': '2',
+            'DEMO_MIN_FRESH_SERVERS': '1',
+            'DEMO_EXPECTED_STALE_SERVERS': 'srv-101',
+            'DEMO_HISTORY_SERVER': '',
+            'DEMO_FORECAST_SERVER': '',
         }, clear=True))
         self.enterContext(patch.object(demo, 'load_environment'))
         self.enterContext(patch.object(demo, 'call', side_effect=self.reply))
@@ -59,7 +64,7 @@ class DemoTests(unittest.TestCase):
             raise RuntimeError(f'Timed out waiting for {description}')
         return result
 
-    def reply(self, method, url, headers=None, *, payload=None, params=None, quiet=False):
+    def reply(self, method, url, headers=None, *, payload=None, params=None):
         path = urlsplit(url).path
         if path == '/health':
             return {'status': 'ok'}

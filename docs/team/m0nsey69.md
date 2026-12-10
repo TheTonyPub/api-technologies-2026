@@ -26,4 +26,4 @@ DEMO_FORECAST_SERVER=srv-023 \
 ./scripts/demo.sh
 ```
 
-`DEMO_REPORT_PATH` задаёт путь для нового отчёта. В успешном отчёте поле `ok` равно `true`.
+По умолчанию отчёт сохраняется в `demo-result.json`. `DEMO_REPORT_PATH` задаёт другой путь. В успешном отчёте поле `ok` равно `true`.
