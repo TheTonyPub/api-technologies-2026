@@ -1,7 +1,7 @@
 import logging
 from dataclasses import dataclass
 
-from services.monitoring.client import get_with_retry, url_servers
+from services.monitoring.client import get_with_retry, monitoring_url, url_servers
 
 
 log = logging.getLogger(__name__)
@@ -19,17 +19,34 @@ def valid_text(value):
     return isinstance(value, str) and 1 <= len(value) <= 255 and '\x00' not in value and bool(value.strip())
 
 
-def fetch_catalog():
-    response = get_with_retry(url_servers, None)
+def fetch_records(url, label):
+    response = get_with_retry(url, None)
     if response is None:
-        raise RuntimeError('Could not load the server catalog from Monitoring API')
+        raise RuntimeError(f'Could not load {label} from Monitoring API')
     try:
         records = response.json()
     except ValueError as error:
-        raise RuntimeError('Monitoring API returned malformed server catalog JSON') from error
+        raise RuntimeError(f'Monitoring API returned malformed JSON for {label}') from error
     if not isinstance(records, list):
-        raise RuntimeError('Monitoring API server catalog must be a list')
+        raise RuntimeError(f'Monitoring API must return a list for {label}')
+    return records
 
+
+def fetch_systems():
+    records = fetch_records(f'{monitoring_url.rstrip("/")}/v1/information-systems', 'information systems')
+    systems = {}
+    for record in records:
+        if not isinstance(record, dict) or not valid_text(record.get('isId')) or not valid_text(record.get('name')):
+            log.warning('Ignoring invalid information system')
+            continue
+        systems[record['isId']] = record['name']
+    if records and not systems:
+        raise RuntimeError('Monitoring API catalog contains no usable information systems')
+    return systems
+
+
+def fetch_catalog():
+    records = fetch_records(url_servers, 'server catalog')
     servers = {}
     for index, record in enumerate(records):
         if not isinstance(record, dict) or not valid_text(record.get('serverId')):
@@ -48,15 +65,19 @@ def fetch_catalog():
     return sorted(servers.values(), key=lambda server: server.id)
 
 
-def register_servers(connection, servers):
-    if not servers:
+def register_servers(connection, servers, systems=None):
+    if not servers and not systems:
         return []
-    system_ids = sorted({server.system_id for server in servers})
+    names = dict(systems or {})
+    for server in servers:
+        names.setdefault(server.system_id, 'Monitoring API' if server.system_id == DEFAULT_SYSTEM else server.system_id)
     with connection.cursor() as cursor:
         cursor.executemany('''
             INSERT INTO information_systems (id, name) VALUES (%s, %s)
             ON CONFLICT (id) DO NOTHING
-        ''', [(system_id, 'Monitoring API' if system_id == DEFAULT_SYSTEM else system_id) for system_id in system_ids])
+        ''', sorted(names.items()))
+        if not servers:
+            return []
         cursor.executemany('''
             INSERT INTO servers (id, hostname, is_id) VALUES (%s, %s, %s)
             ON CONFLICT (id) DO NOTHING

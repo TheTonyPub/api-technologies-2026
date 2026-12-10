@@ -35,6 +35,19 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(catalog.register_servers(connection, []), [])
         connection.cursor.assert_not_called()
 
+    def test_imports_names_and_systems_without_servers(self):
+        response = Mock(**{'json.return_value': [
+            {'isId': 'is-one', 'name': 'Accounting'},
+            {'isId': 'is-two', 'name': 'Support'},
+        ]})
+        with patch.object(catalog, 'get_with_retry', return_value=response) as request:
+            systems = catalog.fetch_systems()
+        self.assertTrue(request.call_args.args[0].endswith('/v1/information-systems'))
+        connection = MagicMock()
+        cursor = connection.cursor.return_value.__enter__.return_value
+        catalog.register_servers(connection, [], systems)
+        self.assertEqual(cursor.executemany.call_args.args[1], [('is-one', 'Accounting'), ('is-two', 'Support')])
+
     def test_conflicts_keep_operator_data_and_deleted_servers_are_excluded(self):
         connection = MagicMock()
         cursor = connection.cursor.return_value.__enter__.return_value

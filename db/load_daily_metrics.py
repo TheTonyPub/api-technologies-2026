@@ -3,7 +3,7 @@ import logging
 import os
 from urllib.parse import quote
 
-from db.catalog import fetch_catalog, register_servers
+from db.catalog import fetch_catalog, fetch_systems, register_servers
 from db.migrate import apply_migrations
 from services.common import database
 from services.monitoring.client import get_with_retry, url_servers
@@ -85,8 +85,9 @@ def main():
     with database() as conn:
         apply_migrations(conn)
     catalog = fetch_catalog()
+    systems = fetch_systems()
     with database() as conn:
-        server_ids = register_servers(conn, catalog)
+        server_ids = register_servers(conn, catalog, systems)
     end = dt.datetime.now(dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     start = end - dt.timedelta(days=365)
     received = 0

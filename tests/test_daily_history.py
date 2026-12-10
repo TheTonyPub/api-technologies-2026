@@ -57,6 +57,7 @@ class DailyHistoryTests(unittest.TestCase):
             patch.object(loader, 'database'),
             patch.object(loader, 'apply_migrations'),
             patch.object(loader, 'fetch_catalog'),
+            patch.object(loader, 'fetch_systems'),
             patch.object(loader, 'register_servers', return_value=['srv-1', 'srv-2']),
             patch.object(loader, 'get_year_history', side_effect=[None, history]) as fetch,
             patch.object(loader, 'save_server_history', return_value=1) as save,
