@@ -1,0 +1,35 @@
+flowchart LR
+    monitoring["Учебный Monitoring API"]
+    notify["Учебный Notify API<br/>SendGrid и FCM"]
+    engineer["Инженер и ситуационный центр"]
+
+    subgraph project["CapacityForecast · Docker Compose"]
+        agent["Monitoring Agent"]
+        collector["Metrics Collector"]
+        kafka[["Kafka"]]
+        consumer["Metrics Consumer"]
+        redis[("Redis<br/>Последний замер")]
+        loader["History Loader"]
+        db[("TimescaleDB<br/>Дневная и минутная история")]
+        model["Forecast Service<br/>Модель .dill"]
+        worker["Forecast Worker"]
+        api["REST API"]
+        alert["Alert Worker"]
+    end
+
+    agent -->|"GET раз в минуту"| monitoring
+    agent -->|"POST /v1/metrics"| collector
+    collector -->|"Публикация замера"| kafka
+    kafka -->|"Чтение потока"| consumer
+    consumer -->|"Текущий замер"| redis
+    consumer -->|"Минутная история"| db
+    loader -->|"Год истории и каталог"| monitoring
+    loader -->|"Первичная загрузка"| db
+    worker -->|"gRPC"| model
+    model -->|"Последние 30 суток"| db
+    worker -->|"Сохранение прогнозов"| db
+    engineer -->|"REST /v1"| api
+    api -->|"Текущее состояние"| redis
+    api -->|"История, прогнозы, каталог и пороги"| db
+    alert -->|"Прогнозы и пороги"| db
+    alert -->|"Email и push"| notify

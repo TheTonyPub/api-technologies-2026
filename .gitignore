@@ -6,4 +6,6 @@ __pycache__/
 .env
 build/
 cmake-build-*/
+*.dill
+demo-result.local.json
 

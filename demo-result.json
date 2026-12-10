@@ -1,0 +1,116 @@
+{
+  "startedAt": "2026-12-10T05:26:22.308107+00:00",
+  "apiUrl": "http://api:8080",
+  "notificationUrl": "https://api.external-services.dataprosvet.ru/notify",
+  "servers": 40,
+  "freshServers": 38,
+  "staleServers": [
+    "srv-013",
+    "srv-034"
+  ],
+  "forecastDate": "2026-12-10",
+  "history": {
+    "serverId": "srv-001",
+    "points": 30,
+    "first": {
+      "timestamp": "2026-11-10T00:00:00+00:00",
+      "cpuPercent": 30.78,
+      "ramPercent": 53.32,
+      "diskPercent": 52.84
+    },
+    "last": {
+      "timestamp": "2026-12-09T00:00:00+00:00",
+      "cpuPercent": 30.86,
+      "ramPercent": 53.66,
+      "diskPercent": 53.44
+    }
+  },
+  "forecasts": [
+    {
+      "serverId": "srv-023",
+      "horizon": "1d",
+      "status": "ready",
+      "cpuPercent": 87.21941906960957,
+      "ramPercent": 39.81653664249963,
+      "diskPercent": 49.73117412486348,
+      "generatedAt": "2026-12-10T05:25:23.074126+00:00"
+    },
+    {
+      "serverId": "srv-023",
+      "horizon": "1m",
+      "status": "ready",
+      "cpuPercent": 89.8694808830605,
+      "ramPercent": 39.25929972345833,
+      "diskPercent": 50.939539132151786,
+      "generatedAt": "2026-12-10T05:21:25.231774+00:00"
+    },
+    {
+      "serverId": "srv-023",
+      "horizon": "6m",
+      "status": "ready",
+      "cpuPercent": 105.8779356122133,
+      "ramPercent": 39.191255419148774,
+      "diskPercent": 56.596954400351244,
+      "generatedAt": "2026-12-10T05:21:25.231774+00:00"
+    },
+    {
+      "serverId": "srv-023",
+      "horizon": "1y",
+      "status": "ready",
+      "cpuPercent": 122.83611203902758,
+      "ramPercent": 39.85257520463516,
+      "diskPercent": 63.06649695269499,
+      "generatedAt": "2026-12-10T05:21:25.231774+00:00"
+    }
+  ],
+  "expectedAlertEvents": 10,
+  "expectedAlertServers": [
+    "srv-004",
+    "srv-009",
+    "srv-018",
+    "srv-023",
+    "srv-030",
+    "srv-037"
+  ],
+  "notifiedServers": [
+    "srv-004",
+    "srv-009",
+    "srv-018",
+    "srv-023",
+    "srv-030",
+    "srv-037"
+  ],
+  "notifications": {
+    "email": 10,
+    "push": 10
+  },
+  "notificationsAfterRecheck": {
+    "email": 10,
+    "push": 10
+  },
+  "ok": true,
+  "finishedAt": "2026-12-10T05:26:47.242991+00:00",
+  "initialLoad": {
+    "informationSystems": 8,
+    "servers": 40,
+    "dailyPoints": 14507,
+    "rowsAddedOnRepeat": 0
+  },
+  "referenceCheck": {
+    "cpuPeak1m": {
+      "service": 89.8694808830605,
+      "expected": 89.86810373192347,
+      "directModel": 89.8694808830605
+    },
+    "alertServersMatch": true
+  },
+  "testEnvironment": {
+    "runtime": "Podman Compose",
+    "monitoring": "Course Monitoring API",
+    "notifications": "Course Notify API"
+  },
+  "notificationsAfterWorkerRestart": {
+    "push": 10,
+    "email": 10
+  }
+}
